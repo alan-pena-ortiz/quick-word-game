@@ -37,6 +37,7 @@ export interface RoomView {
   players: PlayerView[];
   /** Server epoch ms when the current phase ends (null when it has no deadline). */
   phaseEndsAt: number | null;
+  /** Non-null only during PICKING. */
   picking: {
     /** Letter you chose for the opponent, if any. */
     yourPick: Letter | null;
@@ -44,6 +45,7 @@ export interface RoomView {
   } | null;
   /** Letter you must answer with (from COUNTDOWN onwards). */
   yourLetter: Letter | null;
+  /** Non-null during COUNTDOWN and ANSWERING. */
   answering: {
     answerStartsAt: number;
     answerEndsAt: number;
@@ -64,7 +66,9 @@ export type ErrorCode =
   | 'INVALID_PHASE'
   | 'NOT_IN_ROOM'
   | 'RATE_LIMITED'
-  | 'TOO_MANY_ROOMS';
+  | 'TOO_MANY_ROOMS'
+  /** Handshake rejected; delivered as a `connect_error` message, not via ack. */
+  | 'INVALID_AUTH';
 
 export interface ErrorPayload {
   code: ErrorCode;
