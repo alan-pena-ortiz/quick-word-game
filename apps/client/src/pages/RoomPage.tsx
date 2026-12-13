@@ -11,6 +11,7 @@ import { TopBar } from '../components/TopBar';
 import { WaitingRoom } from '../components/WaitingRoom';
 import { useGame } from '../game/GameContext';
 import { loadCreateOptions } from '../lib/createOptions';
+import { isRoomCode } from '../lib/roomCode';
 
 /** Renders the screen for the current phase. Pure function of the view. */
 export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => void }) {
@@ -40,13 +41,16 @@ export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => 
 export function RoomPage() {
   // Room codes are lowercase on the server; accept links typed in any case.
   const code = (useParams().code ?? '').toLowerCase();
+  // Links from before codes became 6 characters (or mistyped ones) can never
+  // match a room: say so at once instead of waiting on the server.
+  const validCode = isRoomCode(code);
   const { status, view, roomProblem, joinRoom, leaveRoom, createRoom } = useGame();
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    if (code) joinRoom(code);
-  }, [code, joinRoom]);
+    if (validCode) joinRoom(code);
+  }, [code, validCode, joinRoom]);
 
   const goHome = () => {
     leaveRoom();
@@ -69,7 +73,7 @@ export function RoomPage() {
       />
     );
   }
-  if (roomProblem === 'ROOM_NOT_FOUND') {
+  if (!validCode || roomProblem === 'ROOM_NOT_FOUND') {
     return (
       <RoomNotFoundScreen
         creating={creating}
