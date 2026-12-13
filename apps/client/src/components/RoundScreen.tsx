@@ -191,13 +191,13 @@ export function RoundScreen({ view }: { view: RoomView }) {
     view.topic !== null ? (
       <p className="topic-badge" data-testid="round-topic">
         <span className="topic-badge__label">{strings.countdown.topicLabel}</span>
-        {view.topic}
+        <span className="topic-badge__text">{view.topic}</span>
       </p>
     ) : null;
 
   return (
     <section
-      className={`round round--${phase.toLowerCase()}`}
+      className={`round round--${phase.toLowerCase()}${isBasta ? ' round--basta' : ''}`}
       onPointerDown={phase === 'COUNTDOWN' ? focusInput : undefined}
     >
       {phase === 'PICKING' && (

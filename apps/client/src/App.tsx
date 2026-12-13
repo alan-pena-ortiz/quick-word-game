@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Route, Routes, useMatch } from 'react-router';
 import { NameForm } from './components/NameForm';
-import { Toasts } from './components/Toasts';
 import { VersionFooter } from './components/VersionFooter';
+import { Toasts } from './components/Toasts';
 import { GameProvider } from './game/GameProvider';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { loadIdentity, setIdentityName, type Identity } from './lib/identity';
+import { installAudioUnlock } from './lib/sounds';
 import { HomePage } from './pages/HomePage';
 import { RoomPage } from './pages/RoomPage';
 import { strings } from './strings';
@@ -28,21 +29,18 @@ function Welcome({ onDone }: { onDone: (identity: Identity) => void }) {
           onSubmit={(name) => onDone(setIdentityName(name))}
         />
       </main>
+      <VersionFooter />
     </div>
   );
 }
 
 export function App() {
   useVisualViewport();
+  useEffect(() => installAudioUnlock(), []);
   const [identity, setIdentity] = useState<Identity | null>(loadIdentity);
 
   if (!identity) {
-    return (
-      <>
-        <Welcome onDone={setIdentity} />
-        <VersionFooter />
-      </>
-    );
+    return <Welcome onDone={setIdentity} />;
   }
 
   return (
@@ -53,7 +51,6 @@ export function App() {
         <Route path="*" element={<HomePage />} />
       </Routes>
       <Toasts />
-      <VersionFooter />
     </GameProvider>
   );
 }

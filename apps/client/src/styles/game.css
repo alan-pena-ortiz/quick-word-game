@@ -72,7 +72,6 @@
 
 .app-shell--round {
   overflow: hidden;
-  /* The footer is hidden during a round, so its space is given back. */
   padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -96,7 +95,9 @@
 .round--countdown .round__panel,
 .round--answering .round__panel {
   flex: 1;
-  justify-content: center;
+  /* "safe": when the content is taller than the panel (keyboard open), keep
+     its top visible instead of clipping it. */
+  justify-content: safe center;
 }
 
 .round--picking .round__panel {
@@ -643,25 +644,59 @@
 /* ---------- Basta topic ---------- */
 
 .topic-badge {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 2px;
+  width: 100%;
   margin: 0 auto;
-  padding: 6px 16px;
-  border-radius: 999px;
+  padding: 10px 18px 12px;
+  border-radius: 20px;
   background: var(--pink);
-  font-size: 1.2rem;
-  font-weight: 700;
   text-align: center;
   overflow-wrap: anywhere;
 }
 
 .topic-badge__label {
-  font-size: 0.8rem;
+  font-size: 1rem;
   font-weight: 600;
   text-transform: uppercase;
-  opacity: 0.85;
+  letter-spacing: 0.04em;
+  opacity: 0.9;
+}
+
+/* The topic is the key to the round in Basta: large and bold, so it is easy
+   to read at a glance, also for players with low vision. */
+.topic-badge__text {
+  font-size: clamp(1.9rem, 8.5vw, 2.6rem);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+/* In Basta the topic shares the screen with the letter: the letter gives up
+   some height so both fit, also above an open keyboard. */
+.round--basta .big-letter {
+  font-size: clamp(4.5rem, calc(var(--app-height) * 0.3), 22rem);
+}
+
+@media (max-height: 560px) {
+  .round .topic-badge {
+    padding: 4px 14px 6px;
+    border-radius: 14px;
+  }
+
+  .round .topic-badge__label {
+    font-size: 0.85rem;
+  }
+
+  .round .topic-badge__text {
+    font-size: clamp(1.6rem, 7vw, 2rem);
+  }
+
+  .round--basta .ring {
+    width: 60px;
+    height: 60px;
+  }
 }
 
 /* ---------- Match score ---------- */

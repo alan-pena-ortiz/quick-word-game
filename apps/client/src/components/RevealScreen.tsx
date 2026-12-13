@@ -1,5 +1,7 @@
 import type { AnswerView, MatchView, RoomView, RoundOutcome } from '@qwg/shared';
+import { useEffect } from 'react';
 import { getOpponent, playerName } from '../game/selectors';
+import { playOutcomeSoundOnce } from '../lib/sounds';
 import { strings } from '../strings';
 import { Confetti } from './Confetti';
 
@@ -202,6 +204,10 @@ export function RevealScreen({
   onReady: () => void;
   onLeave: () => void;
 }) {
+  // A win or loss sound once per round end (nothing when time ran out).
+  useEffect(() => {
+    playOutcomeSoundOnce(view);
+  }, [view]);
   const answers = [...(view.reveal ?? [])].sort((a, b) =>
     a.playerId === view.you ? -1 : b.playerId === view.you ? 1 : 0,
   );
@@ -220,7 +226,8 @@ export function RevealScreen({
       <h1 className="title">{strings.reveal.round(view.round)}</h1>
       {view.mode === 'basta' && view.topic !== null && bastaLetter && (
         <p className="topic-badge" data-testid="reveal-topic">
-          {strings.reveal.bastaMeta(bastaLetter, view.topic)}
+          <span className="topic-badge__label">{strings.reveal.bastaLetter(bastaLetter)}</span>
+          <span className="topic-badge__text">{view.topic}</span>
         </p>
       )}
       {view.outcome && <OutcomeBanner view={view} outcome={view.outcome} />}
