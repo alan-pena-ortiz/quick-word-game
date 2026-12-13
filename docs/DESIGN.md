@@ -47,7 +47,7 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 1. When the countdown reaches 0, the client **auto-submits** whatever is in the input, even without pressing Enter.
 2. A "word" is any text of 1–30 characters whose first character matches the letter (a single letter or several words are allowed).
 3. On reveal, each player sees which letter the other chose for them and which letter they chose.
-4. An empty room is deleted after 30 minutes.
+4. A room is deleted as soon as its last player leaves it on purpose (the leave button, or creating another room). A room emptied by disconnects is kept for 30 minutes, so players can come back.
 5. UI copy is Spanish only.
 6. Sounds and vibration are out of v1 (not selected).
 
@@ -180,7 +180,7 @@ quick-word-game/
 - `RoomStore` is an interface (`get`, `create`, `delete`, `listExpired`). v1 uses `MemoryRoomStore`.
 - To grow: a Redis implementation plus the Socket.IO adapter, with sticky sessions. Not needed in v1.
 - Timers live on the server (`setTimeout`) and the engine takes an **injectable clock** so it can be tested without waiting.
-- Cleanup: a periodic task deletes empty rooms older than 30 min.
+- Cleanup: a room is deleted at once when its last seat is released; a periodic task deletes rooms with nobody connected for 30 min.
 
 ### 5.4 Identity and session
 

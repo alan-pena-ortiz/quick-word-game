@@ -251,11 +251,17 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
     }
   }
 
-  /** Removes the player from a room entirely (explicit leave or switching rooms). */
+  /**
+   * Removes the player from a room entirely (explicit leave or switching rooms).
+   * A room nobody holds a seat in is deleted at once: nobody can come back to it,
+   * so it should neither wait for the TTL nor count against its creator's room limit.
+   * Rooms emptied by disconnects are kept, so a dropped player can still return.
+   */
   function leaveRoom(playerId: string, code: string): void {
     const room = store.get(code);
     forgetSeat(code, playerId);
     room?.leave(playerId);
+    if (room && room.playerCount === 0 && store.delete(code)) onRoomsDeleted([code]);
   }
 
   function currentRoom(socket: GameSocket): GameRoom | undefined {

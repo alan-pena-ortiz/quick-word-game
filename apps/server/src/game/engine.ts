@@ -196,6 +196,11 @@ export class GameRoom {
     return this.findPlayer(playerId)?.connected ?? false;
   }
 
+  /** Seats taken, connected or not (a disconnected seat is kept for its grace period). */
+  get playerCount(): number {
+    return this.players.length;
+  }
+
   get connectedCount(): number {
     return this.players.filter((p) => p.connected).length;
   }

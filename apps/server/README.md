@@ -37,16 +37,16 @@ from `node_modules`.
 
 ## Environment variables
 
-| Variable                  | Default                 | Description                                                               |
-| ------------------------- | ----------------------- | ------------------------------------------------------------------------- |
-| `PORT`                    | `3001`                  | HTTP/WebSocket port. Render and Fly set or forward it.                    |
-| `CORS_ORIGIN`             | `http://localhost:5173` | Allowed client origin(s), comma-separated. `*` allows any (not for prod). |
-| `ROOM_TTL_MINUTES`        | `30`                    | Rooms with nobody connected for this long are deleted.                    |
-| `RECONNECT_GRACE_SECONDS` | `30`                    | How long a disconnected player's seat is kept before it is released.      |
-| `TRUSTED_PROXY_HOPS`      | `1`                     | Proxies that append to `X-Forwarded-For` (0 = use the socket address).    |
-| `MAX_CONNECTIONS_PER_IP`  | `20`                    | Simultaneous sockets allowed from one IP.                                 |
-| `MAX_ROOMS`               | `5000`                  | Global cap on active rooms (bounds memory use).                           |
-| `NODE_ENV`                | `development`           | `development`, `production` or `test`.                                    |
+| Variable                  | Default                 | Description                                                                                                           |
+| ------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                    | `3001`                  | HTTP/WebSocket port. Render and Fly set or forward it.                                                                |
+| `CORS_ORIGIN`             | `http://localhost:5173` | Allowed client origin(s), comma-separated. `*` allows any (not for prod).                                             |
+| `ROOM_TTL_MINUTES`        | `30`                    | Rooms with nobody connected for this long are deleted. Rooms whose last player leaves on purpose are deleted at once. |
+| `RECONNECT_GRACE_SECONDS` | `30`                    | How long a disconnected player's seat is kept before it is released.                                                  |
+| `TRUSTED_PROXY_HOPS`      | `1`                     | Proxies that append to `X-Forwarded-For` (0 = use the socket address).                                                |
+| `MAX_CONNECTIONS_PER_IP`  | `20`                    | Simultaneous sockets allowed from one IP.                                                                             |
+| `MAX_ROOMS`               | `5000`                  | Global cap on active rooms (bounds memory use).                                                                       |
+| `NODE_ENV`                | `development`           | `development`, `production` or `test`.                                                                                |
 
 `CORS_ORIGIN` is enforced both for HTTP CORS headers and for the `Origin` of
 Socket.IO connections (including WebSocket upgrades). Clients that send no
