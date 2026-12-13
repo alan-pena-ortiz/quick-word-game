@@ -53,6 +53,8 @@
 
 .app-shell--round {
   overflow: hidden;
+  /* The footer is hidden during a round, so its space is given back. */
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 .round {
