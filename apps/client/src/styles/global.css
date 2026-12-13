@@ -228,6 +228,13 @@ input {
   box-shadow: 0 6px 0 #c9921a;
 }
 
+.button--primary:disabled {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text-soft);
+  box-shadow: none;
+}
+
 .button--secondary {
   background: var(--purple);
   color: var(--text);

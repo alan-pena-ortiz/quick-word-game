@@ -100,7 +100,7 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
     });
     socket.on('connect_error', (error) => {
       // The server rejects the handshake with INVALID_AUTH (e.g. a bad stored name).
-      if (error.message === 'INVALID_AUTH') pushToast(strings.toasts.errors.INVALID_NAME);
+      if (error.message === 'INVALID_AUTH') pushToast(strings.toasts.errors.INVALID_AUTH);
     });
     socket.on('disconnect', (reason) => {
       if (reason !== 'io client disconnect') setStatus('reconnecting');

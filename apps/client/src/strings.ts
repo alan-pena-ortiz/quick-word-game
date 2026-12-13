@@ -131,6 +131,7 @@ export const strings = {
       NOT_IN_ROOM: 'No estás en ninguna sala.',
       RATE_LIMITED: '¡Más despacio, velocista! Intenta de nuevo en un momento.',
       TOO_MANY_ROOMS: 'Ya tienes demasiadas salas abiertas.',
+      INVALID_AUTH: 'No pudimos identificarte. Revisa tu nombre e inténtalo otra vez.',
     } satisfies Record<ErrorCode, string>,
     unknownError: 'Ups, algo salió mal. Intenta de nuevo.',
   },

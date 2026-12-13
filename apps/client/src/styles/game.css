@@ -80,6 +80,8 @@
 
 .round--picking .round__panel {
   flex: 1;
+  justify-content: center;
+  gap: 18px;
   overflow-y: auto;
 }
 
@@ -176,7 +178,8 @@
 .big-letter {
   font-size: clamp(7rem, calc(var(--app-height) * 0.42), 26rem);
   font-weight: 700;
-  line-height: 0.9;
+  /* Room above the cap height for the tilde of Ñ. */
+  line-height: 1.12;
   color: var(--yellow);
   text-shadow:
     0 8px 0 var(--pink),
