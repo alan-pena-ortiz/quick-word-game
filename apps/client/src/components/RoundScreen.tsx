@@ -240,10 +240,27 @@ export function RoundScreen({ view }: { view: RoomView }) {
       )}
       {phase === 'COUNTDOWN' && (
         <div className="round__panel countdown">
-          <p className="countdown__label">{strings.countdown.yourLetter}</p>
-          <div className="big-letter big-letter--dim" data-testid="your-letter">
-            {yourLetter}
-          </div>
+          {/* The letter stays a mystery until the countdown ends (by the synced clock). */}
+          {started ? (
+            <>
+              <p className="countdown__label">{strings.countdown.yourLetter}</p>
+              <div className="big-letter big-letter--pop" data-testid="your-letter">
+                {yourLetter}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="countdown__label">{strings.countdown.mysteryLabel}</p>
+              <div
+                className="big-letter big-letter--dim big-letter--mystery"
+                data-testid="letter-mystery"
+                role="img"
+                aria-label={strings.countdown.mysteryAria}
+              >
+                {strings.countdown.mysteryLetter}
+              </div>
+            </>
+          )}
           <div key={countdownNumber} className="countdown__number" data-testid="countdown-number">
             {countdownNumber}
           </div>
@@ -281,7 +298,9 @@ export function RoundScreen({ view }: { view: RoomView }) {
             maxLength={MAX_WORD}
             tabIndex={showInput ? 0 : -1}
             aria-label={
-              yourLetter ? strings.answering.inputLabel(yourLetter) : strings.answering.placeholder
+              yourLetter && started
+                ? strings.answering.inputLabel(yourLetter)
+                : strings.answering.placeholder
             }
             placeholder={
               started ? strings.answering.placeholder : strings.answering.waitingPlaceholder

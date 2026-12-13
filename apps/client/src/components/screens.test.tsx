@@ -70,7 +70,7 @@ describe('picking', () => {
 });
 
 describe('countdown and answering', () => {
-  it('shows the letter during the countdown and ignores typing', () => {
+  it('hides the letter during the countdown and ignores typing', () => {
     const now = Date.now();
     const view = makeView({
       phase: 'COUNTDOWN',
@@ -85,12 +85,44 @@ describe('countdown and answering', () => {
     });
     renderPhase(view);
     expect(screen.getByTestId('phase').dataset.phase).toBe('COUNTDOWN');
-    expect(screen.getByTestId('your-letter').textContent).toBe('Ñ');
+    expect(screen.queryByTestId('your-letter')).toBeNull();
+    expect(screen.getByTestId('letter-mystery').textContent).toBe('?');
+    expect(screen.getByText(strings.countdown.mysteryLabel)).toBeTruthy();
     expect(screen.getByTestId('countdown-number').textContent).toBe('3');
     const input = screen.getByTestId('answer-input') as HTMLInputElement;
+    // Not even the input's accessible name gives the letter away.
+    expect(input.getAttribute('aria-label')).not.toContain('Ñ');
+    expect(document.body.textContent).not.toContain('Ñ');
     expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: 'ñu' } });
     expect(input.value).toBe('');
+  });
+
+  it('reveals the letter the moment the countdown ends, before the server says ANSWERING', () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const view = makeView({
+        phase: 'COUNTDOWN',
+        phaseEndsAt: now + 1000,
+        yourLetter: 'Ñ',
+        answering: {
+          answerStartsAt: now + 1000,
+          answerEndsAt: now + 4000,
+          youAnswered: false,
+          opponentAnswered: false,
+        },
+      });
+      renderPhase(view);
+      expect(screen.queryByTestId('your-letter')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1100);
+      });
+      expect(screen.getByTestId('your-letter').textContent).toBe('Ñ');
+      expect(screen.queryByTestId('letter-mystery')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe('answering', () => {
