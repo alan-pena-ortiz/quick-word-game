@@ -25,6 +25,8 @@ const config: Config = {
   trustedProxyHops: 1,
   maxConnectionsPerIp: 20,
   maxRooms: 5000,
+  // High here so wrong-code tests do not add up; one test below uses its own server.
+  maxFailedJoinsPerMinute: 1000,
 };
 
 let server: RunningGameServer;
@@ -351,11 +353,11 @@ describe('Socket.IO', () => {
   it('reports ROOM_NOT_FOUND, INVALID_NAME and NOT_IN_ROOM', async () => {
     const a = client();
     await connected(a.socket);
-    expect(await a.emit('room:join', { code: 'abcdefgh', name: 'Alan' })).toMatchObject({
+    expect(await a.emit('room:join', { code: 'abcdef', name: 'Alan' })).toMatchObject({
       ok: false,
       error: { code: 'ROOM_NOT_FOUND' },
     });
-    expect(await a.emit('room:join', { code: 'short', name: 'Alan' })).toMatchObject({
+    expect(await a.emit('room:join', { code: 'abc', name: 'Alan' })).toMatchObject({
       ok: false,
       error: { code: 'INVALID_PAYLOAD' },
     });
@@ -492,6 +494,84 @@ describe('Socket.IO', () => {
     const again = client(randomUUID(), 'Alan', { headers });
     await connected(again.socket);
     expect(again.socket.connected).toBe(true);
+  });
+
+  it('joins with a typed code: case, spaces and the 6-character length', async () => {
+    const a = client(randomUUID(), 'Alan');
+    const b = client(randomUUID(), 'Bea');
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+    if (!created.ok) throw new Error('room:create failed');
+    const { code } = created.data;
+    expect(code).toMatch(/^[a-z2-9]{6}$/);
+
+    const joined = await b.emit<RoomView>('room:join', {
+      code: `  ${code.toUpperCase()} `,
+      name: 'Bea',
+    });
+    expect(joined.ok).toBe(true);
+    if (joined.ok) expect(joined.data.code).toBe(code);
+  });
+
+  it('limits wrong room codes per IP so codes cannot be guessed', async () => {
+    const limited = createGameServer({
+      config: { ...config, maxFailedJoinsPerMinute: 3 },
+      logger: silentLogger,
+    });
+    const port = await limited.listen(0);
+    const open = (ip: string, name: string) => {
+      const socket: Client = connect(`http://127.0.0.1:${port}`, {
+        auth: { playerId: randomUUID(), name },
+        transports: ['websocket'],
+        forceNew: true,
+        reconnection: false,
+        extraHeaders: { 'X-Forwarded-For': ip },
+      });
+      clients.push(socket);
+      return socket;
+    };
+    const join = (socket: Client, code: string) =>
+      new Promise<AckResult<RoomView>>((resolve) => {
+        (socket.emit as (e: string, p: unknown, ack: (r: AckResult<RoomView>) => void) => void)(
+          'room:join',
+          { code, name: 'Eve' },
+          resolve,
+        );
+      });
+    try {
+      const host = open('192.0.2.70', 'Alan');
+      const guesser = open('192.0.2.71', 'Eve');
+      await Promise.all([connected(host), connected(guesser)]);
+      const created = await new Promise<AckResult<RoomView>>((resolve) => {
+        (host.emit as (e: string, p: unknown, ack: (r: AckResult<RoomView>) => void) => void)(
+          'room:create',
+          { name: 'Alan' },
+          resolve,
+        );
+      });
+      if (!created.ok) throw new Error('room:create failed');
+      const realCode = created.data.code;
+      const wrong = realCode === 'aaaaaa' ? 'bbbbbb' : 'aaaaaa';
+
+      for (let i = 0; i < 3; i += 1) {
+        expect(await join(guesser, wrong)).toMatchObject({
+          ok: false,
+          error: { code: 'ROOM_NOT_FOUND' },
+        });
+      }
+      // Over the limit, even the right code is refused from that IP.
+      expect(await join(guesser, realCode)).toMatchObject({
+        ok: false,
+        error: { code: 'RATE_LIMITED' },
+      });
+
+      // Another IP is not affected.
+      const friend = open('192.0.2.72', 'Bea');
+      await connected(friend);
+      expect((await join(friend, realCode)).ok).toBe(true);
+    } finally {
+      await limited.close();
+    }
   });
 
   it('rate limits a socket that floods events', async () => {

@@ -2,10 +2,11 @@ import type { RoomView } from '@qwg/shared';
 import { useEffect, useState } from 'react';
 import { getMe } from '../game/selectors';
 import { roomUrl } from '../lib/config';
+import { displayRoomCode } from '../lib/roomCode';
 import { canNativeShare, copyText, nativeShare } from '../lib/share';
 import { strings } from '../strings';
 
-type CopyState = 'idle' | 'copied' | 'failed';
+type CopyState = 'idle' | 'copied' | 'codeCopied' | 'failed';
 
 export function WaitingRoom({ view, onLeave }: { view: RoomView; onLeave: () => void }) {
   const url = roomUrl(view.code);
@@ -19,7 +20,12 @@ export function WaitingRoom({ view, onLeave }: { view: RoomView; onLeave: () => 
     return () => window.clearTimeout(timer);
   }, [copyState]);
 
+  const code = displayRoomCode(view.code);
   const handleCopy = async () => setCopyState(await copyText(url));
+  const handleCopyCode = async () => {
+    const result = await copyText(code);
+    setCopyState(result === 'copied' ? 'codeCopied' : result);
+  };
   const handleShare = async () => {
     const result = await nativeShare({
       title: strings.waiting.shareTitle,
@@ -34,6 +40,20 @@ export function WaitingRoom({ view, onLeave }: { view: RoomView; onLeave: () => 
       <div className="card stack">
         <h1 className="title">{strings.waiting.title}</h1>
         <p className="subtitle">{strings.waiting.subtitle}</p>
+        <p className="field-label">{strings.waiting.codeLabel}</p>
+        <div className="room-code-row">
+          <p className="room-code" data-testid="room-code" aria-label={code.split('').join(' ')}>
+            {code}
+          </p>
+          <button
+            type="button"
+            className="button button--secondary"
+            data-testid="copy-code"
+            onClick={() => void handleCopyCode()}
+          >
+            {strings.waiting.copyCode}
+          </button>
+        </div>
         <p className="field-label">{strings.waiting.linkLabel}</p>
         <p className="room-link" data-testid="room-link">
           {url}
@@ -60,6 +80,7 @@ export function WaitingRoom({ view, onLeave }: { view: RoomView; onLeave: () => 
         </div>
         <p className="copy-feedback" role="status" aria-live="polite" data-testid="copy-feedback">
           {copyState === 'copied' && strings.waiting.copied}
+          {copyState === 'codeCopied' && strings.waiting.codeCopied}
           {copyState === 'failed' && strings.waiting.copyFailed}
         </p>
       </div>

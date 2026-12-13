@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { CreateOptionsForm } from '../components/CreateOptions';
+import { JoinByCode } from '../components/JoinByCode';
 import { TopBar } from '../components/TopBar';
 import { useGame } from '../game/GameContext';
 import { useServerHealth } from '../hooks/useServerHealth';
@@ -94,6 +95,10 @@ export function HomePage() {
             {creating === 'bot' ? strings.home.startingBot : strings.home.playBot}
           </button>
         )}
+        <JoinByCode
+          disabled={!connected || creating !== null}
+          onJoin={(code) => void navigate(`/s/${code}`)}
+        />
         <ServerNotice
           key={healthAttempt}
           connected={connected}

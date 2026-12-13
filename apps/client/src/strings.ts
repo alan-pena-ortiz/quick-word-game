@@ -45,6 +45,10 @@ export const strings = {
     serverDown: 'No logramos conectar con el servidor. Revisa tu internet e inténtalo de nuevo.',
     retry: 'Reintentar',
     privacy: 'No guardamos las palabras: solo viven en memoria mientras juegan.',
+    joinCodeLabel: '¿Te pasaron un código? Únete aquí',
+    joinCodePlaceholder: 'Ej. K7M2QX',
+    joinCodeSubmit: 'Unirme',
+    joinCodeInvalid: 'El código tiene 6 letras y números. Revísalo.',
   },
 
   create: {
@@ -89,6 +93,9 @@ export const strings = {
   waiting: {
     title: 'Sala lista',
     subtitle: 'Invita a alguien para empezar a jugar.',
+    codeLabel: 'Código de la sala',
+    copyCode: 'Copiar código',
+    codeCopied: '¡Código copiado!',
     linkLabel: 'Link de la sala',
     share: 'Compartir',
     copy: 'Copiar link',

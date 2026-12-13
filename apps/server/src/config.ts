@@ -9,6 +9,7 @@ const EnvSchema = z.object({
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   MAX_CONNECTIONS_PER_IP: z.coerce.number().int().positive().default(20),
   MAX_ROOMS: z.coerce.number().int().positive().default(5000),
+  MAX_FAILED_JOINS_PER_MINUTE: z.coerce.number().int().positive().default(10),
 });
 
 export interface Config {
@@ -27,6 +28,8 @@ export interface Config {
   maxConnectionsPerIp: number;
   /** Global cap on active rooms, to bound memory use. */
   maxRooms: number;
+  /** Failed room:join attempts (unknown code) allowed per IP per minute. */
+  maxFailedJoinsPerMinute: number;
 }
 
 /** Reads and validates configuration from environment variables. */
@@ -49,6 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustedProxyHops: e.TRUSTED_PROXY_HOPS,
     maxConnectionsPerIp: e.MAX_CONNECTIONS_PER_IP,
     maxRooms: e.MAX_ROOMS,
+    maxFailedJoinsPerMinute: e.MAX_FAILED_JOINS_PER_MINUTE,
   };
 }
 

@@ -96,6 +96,7 @@ export function createGameServer(options: GameServerOptions): RunningGameServer 
     maxRoomsPerIp: options.maxRoomsPerIp,
     maxConnectionsPerIp: options.maxConnectionsPerIp ?? config.maxConnectionsPerIp,
     maxRooms: config.maxRooms,
+    failedJoinLimit: { maxFailures: config.maxFailedJoinsPerMinute, windowMs: 60_000 },
     trustedProxyHops: config.trustedProxyHops,
   });
 

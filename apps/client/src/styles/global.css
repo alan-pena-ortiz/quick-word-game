@@ -293,6 +293,34 @@ input {
 
 /* ---------- Forms ---------- */
 
+.join-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+  margin-top: 8px;
+}
+
+.join-code__row {
+  display: flex;
+  gap: 10px;
+}
+
+.join-code__input {
+  flex: 1;
+  min-width: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+}
+
+.join-code__hint {
+  min-height: 1.2em;
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-soft);
+}
+
 .name-form {
   display: flex;
   flex-direction: column;

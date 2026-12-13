@@ -74,6 +74,11 @@ export interface HandlerOptions {
   maxRooms?: number;
   /** See Config.trustedProxyHops. */
   trustedProxyHops?: number;
+  /**
+   * Failed room:join attempts (unknown code) allowed per IP per window. Room
+   * codes are short, so this keeps them from being guessed by brute force.
+   */
+  failedJoinLimit?: { maxFailures: number; windowMs: number };
 }
 
 type AckResponse<T> = { ok: true; data: T } | { ok: false; error: ErrorPayload };
@@ -158,6 +163,9 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? 20;
   const maxRooms = options.maxRooms ?? 5000;
   const trustedProxyHops = options.trustedProxyHops ?? 1;
+  const failedJoinLimit = options.failedJoinLimit ?? { maxFailures: 10, windowMs: 60_000 };
+  /** ip → failed join attempts in the current fixed window. */
+  const failedJoins = new Map<string, { windowStart: number; count: number }>();
   /** ip → number of open sockets. */
   const connectionsByIp = new Map<string, number>();
 
@@ -277,6 +285,38 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
     forgetSeat(code, playerId);
     room?.leave(playerId);
     if (room && room.humanCount === 0 && store.delete(code)) onRoomsDeleted([code]);
+  }
+
+  // ----- Failed join attempts ----------------------------------------------
+
+  function failedJoinEntry(ip: string): { windowStart: number; count: number } | undefined {
+    const entry = failedJoins.get(ip);
+    if (entry && clock.now() - entry.windowStart >= failedJoinLimit.windowMs) {
+      failedJoins.delete(ip);
+      return undefined;
+    }
+    return entry;
+  }
+
+  function tooManyFailedJoins(ip: string): boolean {
+    return (failedJoinEntry(ip)?.count ?? 0) >= failedJoinLimit.maxFailures;
+  }
+
+  function recordFailedJoin(ip: string): void {
+    const entry = failedJoinEntry(ip);
+    if (entry) {
+      entry.count += 1;
+      if (entry.count === failedJoinLimit.maxFailures) logger.warn('join attempts limited', { ip });
+      return;
+    }
+    // Keep the map bounded: drop expired windows before adding a new one.
+    if (failedJoins.size >= 10_000) {
+      const now = clock.now();
+      for (const [key, value] of failedJoins) {
+        if (now - value.windowStart >= failedJoinLimit.windowMs) failedJoins.delete(key);
+      }
+    }
+    failedJoins.set(ip, { windowStart: clock.now(), count: 1 });
   }
 
   function currentRoom(socket: GameSocket): GameRoom | undefined {
@@ -427,8 +467,15 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
     });
 
     on('room:join', JoinSchema, ({ code, name }) => {
+      const ip = socket.data.ip;
+      if (tooManyFailedJoins(ip)) {
+        return { ok: false, error: errorPayload('RATE_LIMITED', 'Too many wrong codes, wait') };
+      }
       const room = store.get(code);
-      if (!room) return { ok: false, error: errorPayload('ROOM_NOT_FOUND', 'Room not found') };
+      if (!room) {
+        recordFailedJoin(ip);
+        return { ok: false, error: errorPayload('ROOM_NOT_FOUND', 'Room not found') };
+      }
       const result = room.join(playerId, name);
       if (!result.ok) return fromEngine(result) as AckResponse<RoomView>;
       const oldCode = playerRoom.get(playerId);

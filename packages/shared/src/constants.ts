@@ -20,6 +20,6 @@ export const MAX_WORD = 30;
 export const MAX_PLAYERS = 2;
 /** Display name of the computer player. */
 export const BOT_NAME = 'Compu 🤖';
-export const ROOM_CODE_LENGTH = 8;
+export const ROOM_CODE_LENGTH = 6;
 /** Unambiguous alphabet for room codes (no 0/O, 1/l/I). */
 export const ROOM_CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';

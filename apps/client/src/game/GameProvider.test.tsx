@@ -88,7 +88,7 @@ describe('App + GameProvider', () => {
   });
 
   it('asks an invited visitor for a name, then joins the room from the link', async () => {
-    renderApp('/s/abcd2345');
+    renderApp('/s/abcd23');
     expect(screen.getByText('¡Te invitaron a jugar!')).toBeTruthy();
     expect(sockets).toHaveLength(0);
 
@@ -107,7 +107,7 @@ describe('App + GameProvider', () => {
     });
 
     expect(socket.eventsNamed('room:join')[0]?.payload).toEqual({
-      code: 'abcd2345',
+      code: 'abcd23',
       name: 'Andrea',
     });
     expect(socket.eventsNamed('time:ping')).toHaveLength(5);
@@ -146,6 +146,37 @@ describe('App + GameProvider', () => {
     });
     expect(screen.getByTestId('room-full')).toBeTruthy();
     expect(screen.getByTestId('create-my-room').textContent).toBe('Crear mi sala');
+  });
+
+  it('joins with a typed code from home', async () => {
+    localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify({ playerId: 'p1', name: 'Alan' }));
+    renderApp('/');
+    const socket = lastSocket();
+    const view = makeView({ code: 'k7m2qx' });
+    socket.respond = (event) => (event === 'room:join' ? { ok: true, data: view } : undefined);
+    await act(async () => {
+      socket.serverConnect();
+    });
+    fireEvent.change(screen.getByTestId('join-code-input'), { target: { value: 'k7m-2qx ' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('join-code-submit'));
+    });
+    expect(socket.eventsNamed('room:join')[0]?.payload).toEqual({ code: 'k7m2qx', name: 'Alan' });
+    expect(screen.getByTestId('phase').dataset.phase).toBe('WAITING_PLAYERS');
+    expect(screen.getByTestId('room-code').textContent).toBe('K7M2QX');
+  });
+
+  it('stops loading and explains when wrong codes are rate limited', async () => {
+    localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify({ playerId: 'p1', name: 'Alan' }));
+    renderApp('/s/k7m2qx');
+    const socket = lastSocket();
+    socket.respond = (event) =>
+      event === 'room:join' ? { ok: false, error: { code: 'RATE_LIMITED' } } : undefined;
+    await act(async () => {
+      socket.serverConnect();
+    });
+    expect(screen.getByTestId('room-not-found')).toBeTruthy();
+    expect(screen.getByTestId('toast').textContent).toContain('Más despacio');
   });
 
   it('shows toasts for cancelled rounds and errors', async () => {
