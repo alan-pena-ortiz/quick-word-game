@@ -6,7 +6,8 @@ import type { CancelReason, ErrorCode, GameMode, Letter } from '@qwg/shared';
 
 export const strings = {
   appName: 'Quick Word Game',
-  tagline: 'Elige una letra para tu amigo. Tienes 3 segundos para escribir una palabra. ¡Ríanse!',
+  tagline:
+    'Elige una letra para tu amigo. Tienes unos segundos para escribir una palabra. ¡Ríanse!',
 
   name: {
     welcomeTitle: '¡Hola! ¿Cómo te llamas?',
@@ -34,7 +35,7 @@ export const strings = {
 
   home: {
     greeting: (name: string) => `¡Hola, ${name}!`,
-    pitch: 'Crea una sala y mándale el link a alguien para jugar, o reta a la compu.',
+    pitch: 'Crea una sala y comparte el link o el código para jugar, o reta a la compu.',
     createRoom: 'Crear sala',
     creating: 'Creando sala…',
     playBot: '🤖 Jugar contra la compu',
@@ -102,7 +103,7 @@ export const strings = {
     copied: '¡Link copiado!',
     copyFailed: 'No se pudo copiar. Copia el link a mano.',
     shareTitle: 'Quick Word Game',
-    shareText: (name: string) => `${name} te reta a Quick Word Game. ¿Aguantas 3 segundos?`,
+    shareText: (name: string) => `${name} te reta a Quick Word Game. ¿Qué tan rápido escribes?`,
     waitingFriend: 'Esperando a tu amigo…',
     leave: 'Salir',
   },
