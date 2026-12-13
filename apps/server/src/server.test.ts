@@ -506,3 +506,84 @@ describe('Socket.IO', () => {
     expect(responses.length - limited.length).toBeLessThanOrEqual(20 * 2);
   });
 });
+
+describe('room settings', () => {
+  function ipClient(ip: string, name = 'Alan') {
+    return client(randomUUID(), name, { headers: { 'X-Forwarded-For': ip } });
+  }
+
+  it('creates a room with mode, rounds and write time', async () => {
+    const a = ipClient('198.19.1.1');
+    await connected(a.socket);
+    const created = await a.emit<RoomView>('room:create', {
+      name: 'Alan',
+      mode: 'normal',
+      rounds: 7,
+      writeSeconds: 5,
+    });
+    if (!created.ok) throw new Error('room:create failed');
+    expect(created.data).toMatchObject({ mode: 'normal', writeMs: 5000, matchCancelled: false });
+    expect(created.data.match).toMatchObject({ roundsLimit: 7, roundsPlayed: 0 });
+  });
+
+  it('keeps v1 behaviour for old clients that send only a name', async () => {
+    const a = ipClient('198.19.2.1');
+    await connected(a.socket);
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+    if (!created.ok) throw new Error('room:create failed');
+    // The test server shortens the default write time to 300 ms.
+    expect(created.data).toMatchObject({ mode: 'normal', writeMs: 300, match: null });
+  });
+
+  it.each([
+    ['an unknown round limit', { rounds: 4 }],
+    ['zero rounds', { rounds: 0 }],
+    ['a write time above 6 s', { writeSeconds: 7 }],
+    ['a write time below 3 s', { writeSeconds: 2 }],
+    ['a fractional write time', { writeSeconds: 3.5 }],
+    ['a write time as text', { writeSeconds: '4' }],
+    ['an unknown mode', { mode: 'chaos' }],
+    ['Basta against the computer', { mode: 'basta', vsBot: true }],
+  ])('rejects %s', async (_label, settings) => {
+    const a = ipClient('198.19.3.1');
+    await connected(a.socket);
+    expect(await a.emit('room:create', { name: 'Alan', ...settings })).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PAYLOAD' },
+    });
+  });
+
+  it('plays a Basta round: same letter and topic, first right word scores', async () => {
+    const a = ipClient('198.19.4.1', 'Alan');
+    const b = ipClient('198.19.4.2', 'Bea');
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', {
+      name: 'Alan',
+      mode: 'basta',
+      rounds: 3,
+      writeSeconds: 4,
+    });
+    if (!created.ok) throw new Error('room:create failed');
+    expect((await b.emit('room:join', { code: created.data.code, name: 'Bea' })).ok).toBe(true);
+
+    const ca = await a.waitFor((v) => v.phase === 'COUNTDOWN');
+    const cb = await b.waitFor((v) => v.phase === 'COUNTDOWN');
+    expect(ca.yourLetter).toBeTruthy();
+    expect(ca.yourLetter).toBe(cb.yourLetter);
+    expect(ca.topic).toBeTruthy();
+    expect(ca.topic).toBe(cb.topic);
+    expect(ca.answering && ca.answering.answerEndsAt - ca.answering.answerStartsAt).toBe(4000);
+    // No PICKING phase was ever sent.
+    expect(a.states.some((v) => v.phase === 'PICKING')).toBe(false);
+
+    await b.waitFor((v) => v.phase === 'ANSWERING', 5000);
+    expect(await b.emit('round:answer', { text: `${cb.yourLetter}uchis` })).toEqual({
+      ok: true,
+      data: null,
+    });
+    const rb = await b.waitFor((v) => v.phase === 'REVEAL');
+    expect(rb.outcome).toMatchObject({ reason: 'VALID_WORD', winner: rb.you });
+    expect(rb.match?.scores[rb.you]).toBe(1);
+    expect(rb.match?.roundsPlayed).toBe(1);
+  });
+});

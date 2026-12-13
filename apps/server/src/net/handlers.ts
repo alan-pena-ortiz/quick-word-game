@@ -5,6 +5,9 @@ import {
   BOT_NAME,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  ROUND_OPTIONS,
+  WRITE_SECONDS_MAX,
+  WRITE_SECONDS_MIN,
   isValidName,
   normalizeName,
 } from '@qwg/shared';
@@ -16,7 +19,7 @@ import type {
   ServerToClientEvents,
 } from '@qwg/shared';
 import { GameRoom } from '../game/engine';
-import type { Clock, EngineResult, GameRoomOptions } from '../game/engine';
+import type { Clock, EngineResult, GameRoomOptions, RoomSettings } from '../game/engine';
 import type { RoomStore } from '../rooms/RoomStore';
 
 // ---------------------------------------------------------------------------
@@ -92,7 +95,16 @@ const RoomCodeSchema = z
   .toLowerCase()
   .regex(new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`));
 
-const CreateSchema = z.object({ name: NameSchema, vsBot: z.boolean().optional() });
+const CreateSchema = z
+  .object({
+    name: NameSchema,
+    vsBot: z.boolean().optional(),
+    mode: z.enum(['normal', 'basta']).optional(),
+    rounds: z.union(ROUND_OPTIONS.map((n) => z.literal(n))).optional(),
+    writeSeconds: z.int().min(WRITE_SECONDS_MIN).max(WRITE_SECONDS_MAX).optional(),
+  })
+  // The computer player cannot play Basta.
+  .refine((p) => !(p.vsBot && p.mode === 'basta'), { message: 'Basta needs two players' });
 const JoinSchema = z.object({ code: RoomCodeSchema, name: NameSchema });
 const RenameSchema = z.object({ name: NameSchema });
 const PickSchema = z.object({ letter: z.enum(ALPHABET) });
@@ -164,11 +176,12 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
     }
   }
 
-  function createRoom(): GameRoom {
+  function createRoom(settings: Partial<RoomSettings>): GameRoom {
     return store.create(
       (code) =>
         new GameRoom(code, {
           ...options.roomOptions,
+          settings: { ...options.roomOptions?.settings, ...settings },
           clock,
           listener: {
             onChange: broadcast,
@@ -373,7 +386,7 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       socket.emit('room:state', previousRoom.viewFor(playerId));
     }
 
-    on('room:create', CreateSchema, ({ name, vsBot }) => {
+    on('room:create', CreateSchema, ({ name, vsBot, mode, rounds, writeSeconds }) => {
       if (!isValidName(name)) {
         return { ok: false, error: errorPayload('INVALID_NAME', 'Name must be 2-20 characters') };
       }
@@ -388,7 +401,11 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       const oldCode = playerRoom.get(playerId);
       if (oldCode) leaveRoom(playerId, oldCode);
 
-      const room = createRoom();
+      const room = createRoom({
+        mode: mode ?? 'normal',
+        rounds: rounds ?? null,
+        ...(writeSeconds !== undefined ? { answerMs: writeSeconds * 1000 } : {}),
+      });
       let rooms = roomsByIp.get(ip);
       if (!rooms) {
         rooms = new Set();
@@ -400,7 +417,12 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       if (!result.ok) return fromEngine(result) as AckResponse<RoomView>;
       if (vsBot) room.addBot(BOT_NAME);
       socket.data.name = normalizeName(name);
-      logger.info('room created', { room: room.code, vsBot: vsBot === true });
+      logger.info('room created', {
+        room: room.code,
+        vsBot: vsBot === true,
+        mode: room.gameMode,
+        rounds: rounds ?? null,
+      });
       return joined(room);
     });
 

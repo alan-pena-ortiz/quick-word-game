@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ANSWER_GRACE_MS,
   ANSWER_MS,
+  BASTA_ALPHABET,
   COUNTDOWN_SECONDS,
   MAX_PLAYERS,
   PICK_SECONDS,
@@ -11,12 +12,16 @@ import {
   normalizeAnswer,
   normalizeName,
   randomLetter,
+  randomLetterFrom,
+  randomTopic,
 } from '@qwg/shared';
 import type {
   AnswerView,
   CancelReason,
   ErrorCode,
+  GameMode,
   Letter,
+  MatchView,
   Phase,
   PlayerView,
   RoomView,
@@ -88,6 +93,17 @@ export interface GameRoomListener {
   onSeatReleased?(room: GameRoom, playerId: string): void;
 }
 
+/** Settings chosen by the room creator. */
+export interface RoomSettings {
+  mode: GameMode;
+  /** Rounds per match; null keeps v1 behaviour (unlimited rounds, no score). */
+  rounds: number | null;
+  /** Time each player has to type a word. Overrides Timings.answerMs. */
+  answerMs?: number;
+}
+
+export const DEFAULT_SETTINGS: RoomSettings = { mode: 'normal', rounds: null };
+
 export interface GameRoomOptions {
   clock?: Clock;
   scheduler?: Scheduler;
@@ -96,6 +112,7 @@ export interface GameRoomOptions {
   validator?: WordValidator;
   timings?: Partial<Timings>;
   listener?: GameRoomListener;
+  settings?: Partial<RoomSettings>;
 }
 
 export type EngineResult = { ok: true } | { ok: false; code: ErrorCode; message: string };
@@ -158,6 +175,14 @@ interface Outcome {
  * win to the opponent. If nobody sends a word in time, nobody wins. A disconnect or leave during PICKING, COUNTDOWN or
  * ANSWERING cancels the round and returns to WAITING_PLAYERS; the next round
  * starts at PICKING as soon as both seats are filled and connected again.
+ *
+ * Basta mode skips PICKING: both players get the same random letter (from
+ * BASTA_ALPHABET) and a random topic, and the round goes straight to COUNTDOWN.
+ *
+ * With a round limit, each round won gives 1 point. When the limit is reached
+ * and one player leads, the match is finished; on a tie, every further round
+ * is sudden death. "Play again" after a finished match starts a new match.
+ * A player leaving (or losing their seat) cancels the match.
  */
 export class GameRoom {
   readonly code: string;
@@ -169,6 +194,8 @@ export class GameRoom {
   private readonly validator: WordValidator;
   private readonly timings: Timings;
   private readonly listener: GameRoomListener;
+  private readonly mode: GameMode;
+  private readonly roundsLimit: number | null;
 
   private players: PlayerState[] = [];
   private phase: Phase = 'WAITING_PLAYERS';
@@ -188,6 +215,14 @@ export class GameRoom {
   private disposed = false;
   /** Pending actions of the computer player in the current round. */
   private botTimers = new Set<TimerHandle>();
+  /** Basta topic of the current round. */
+  private topic: string | null = null;
+  /** Match points per secret player id (only for rooms with a round limit). */
+  private scores = new Map<string, number>();
+  private roundsPlayed = 0;
+  private matchWinner: string | null = null;
+  /** The last match was cancelled because a player left; cleared by the next match. */
+  private matchCancelled = false;
 
   constructor(code: string, options: GameRoomOptions = {}) {
     this.code = code;
@@ -195,7 +230,14 @@ export class GameRoom {
     this.scheduler = options.scheduler ?? systemScheduler;
     this.random = options.random ?? Math.random;
     this.validator = options.validator ?? firstLetterValidator;
-    this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
+    const settings = { ...DEFAULT_SETTINGS, ...options.settings };
+    this.mode = settings.mode;
+    this.roundsLimit = settings.rounds;
+    this.timings = {
+      ...DEFAULT_TIMINGS,
+      ...options.timings,
+      ...(settings.answerMs !== undefined ? { answerMs: settings.answerMs } : {}),
+    };
     this.listener = options.listener ?? {};
     this.createdAt = this.clock.now();
     this.idleSince = this.createdAt;
@@ -209,6 +251,10 @@ export class GameRoom {
 
   get currentRound(): number {
     return this.round;
+  }
+
+  get gameMode(): GameMode {
+    return this.mode;
   }
 
   get playerIds(): string[] {
@@ -487,6 +533,11 @@ export class GameRoom {
       reveal: revealed ? this.buildReveal() : null,
       outcome: revealed ? this.outcomeView() : null,
       ready: revealed ? [...this.readyIds].map((id) => this.publicIdOf(id)) : [],
+      mode: this.mode,
+      writeMs: this.timings.answerMs,
+      topic: letterVisible ? this.topic : null,
+      match: this.matchView(),
+      matchCancelled: this.matchCancelled,
     };
   }
 
@@ -510,6 +561,7 @@ export class GameRoom {
       return true;
     }
     if (this.phase === 'READY_CHECK' && this.players.every((p) => this.readyIds.has(p.playerId))) {
+      if (this.matchWinner !== null) this.resetMatch();
       this.startPicking();
       return true;
     }
@@ -519,6 +571,17 @@ export class GameRoom {
   private startPicking(): void {
     this.resetRoundData();
     this.round += 1;
+    this.matchCancelled = false;
+    if (this.mode === 'basta') {
+      // Basta has no pick phase: both players get the same random letter and a topic.
+      const letter = randomLetterFrom(BASTA_ALPHABET, this.random);
+      for (const player of this.players) {
+        this.picks.set(player.playerId, { letter, random: true });
+      }
+      this.topic = randomTopic(this.random);
+      this.startCountdown();
+      return;
+    }
     this.phase = 'PICKING';
     this.schedulePhase(this.timings.pickMs, () => {
       this.fillMissingPicks();
@@ -580,6 +643,7 @@ export class GameRoom {
     this.phase = 'REVEAL';
     this.phaseEndsAt = null;
     this.outcome = outcome;
+    this.scoreRound(outcome);
     this.clearBotTimers();
     for (const bot of this.bots()) {
       this.scheduleBot(this.timings.botReadyMs, () => this.ready(bot.playerId));
@@ -592,6 +656,45 @@ export class GameRoom {
     this.round = Math.max(0, this.round - 1);
     this.phase = 'WAITING_PLAYERS';
     this.listener.onCancelled?.(this, reason);
+  }
+
+  /** Adds the round's point and ends the match when it has a winner. */
+  private scoreRound(outcome: Outcome): void {
+    if (this.roundsLimit === null) return;
+    this.roundsPlayed += 1;
+    if (outcome.winner !== null) {
+      this.scores.set(outcome.winner, (this.scores.get(outcome.winner) ?? 0) + 1);
+    }
+    if (this.roundsPlayed < this.roundsLimit) return;
+    // Limit reached: the leader wins; on a tie the match continues (sudden death).
+    const ranked = this.players
+      .map((p) => ({ id: p.playerId, points: this.scores.get(p.playerId) ?? 0 }))
+      .sort((a, b) => b.points - a.points);
+    const [first, second] = ranked;
+    if (first && (!second || first.points > second.points)) this.matchWinner = first.id;
+  }
+
+  private resetMatch(): void {
+    this.scores.clear();
+    this.roundsPlayed = 0;
+    this.matchWinner = null;
+    this.round = 0;
+  }
+
+  private matchView(): MatchView | null {
+    if (this.roundsLimit === null) return null;
+    const scores: Record<string, number> = {};
+    for (const player of this.players) {
+      scores[player.publicId] = this.scores.get(player.playerId) ?? 0;
+    }
+    return {
+      roundsLimit: this.roundsLimit,
+      roundsPlayed: this.roundsPlayed,
+      scores,
+      suddenDeath: this.roundsPlayed >= this.roundsLimit && this.matchWinner === null,
+      finished: this.matchWinner !== null,
+      winner: this.matchWinner === null ? null : this.publicIdOf(this.matchWinner),
+    };
   }
 
   private releaseSeat(playerId: string): void {
@@ -608,6 +711,12 @@ export class GameRoom {
     const wasConnected = player.connected;
     this.players = this.players.filter((p) => p !== player);
     if (wasConnected && this.connectedCount === 0) this.idleSince = this.clock.now();
+    // Losing a player cancels the match: the score only makes sense between the same two.
+    if (this.roundsLimit !== null) {
+      this.matchCancelled =
+        this.roundsPlayed > 0 && this.matchWinner === null && this.players.length > 0;
+      this.resetMatch();
+    }
     if (this.phase !== 'WAITING_PLAYERS') {
       this.resetRoundData();
       this.phase = 'WAITING_PLAYERS';
@@ -692,6 +801,7 @@ export class GameRoom {
     this.picks.clear();
     this.answers.clear();
     this.outcome = null;
+    this.topic = null;
     this.readyIds.clear();
     this.answerStartsAt = null;
     this.answerEndsAt = null;
