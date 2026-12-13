@@ -24,3 +24,10 @@ services:
         value: '30'
       - key: RECONNECT_GRACE_SECONDS
         value: '30'
+      # Render's proxy appends the real client IP to X-Forwarded-For; trust only that hop.
+      - key: TRUSTED_PROXY_HOPS
+        value: '1'
+      - key: MAX_CONNECTIONS_PER_IP
+        value: '20'
+      - key: MAX_ROOMS
+        value: '5000'

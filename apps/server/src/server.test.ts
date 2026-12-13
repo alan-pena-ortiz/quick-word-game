@@ -22,6 +22,9 @@ const config: Config = {
   roomTtlMs: 30 * 60_000,
   reconnectGraceMs: 2000,
   nodeEnv: 'test',
+  trustedProxyHops: 1,
+  maxConnectionsPerIp: 20,
+  maxRooms: 5000,
 };
 
 let server: RunningGameServer;
@@ -199,21 +202,27 @@ describe('Socket.IO', () => {
     expect(await b.emit('round:answer', { text: 'Mesa' })).toEqual({ ok: true, data: null });
 
     const reveal = await a.waitFor((v) => v.phase === 'REVEAL');
+    // Views only carry public ids; the secret handshake ids never leave the server.
+    const aPub = reveal.you;
+    const bPub = reveal.players.find((p) => p.playerId !== aPub)?.playerId;
+    expect(aPub).not.toBe(a.playerId);
+    expect(JSON.stringify(reveal)).not.toContain(a.playerId);
+    expect(JSON.stringify(reveal)).not.toContain(b.playerId);
     expect(reveal.reveal).toEqual([
       {
-        playerId: a.playerId,
+        playerId: aPub,
         text: 'ñandú',
         valid: true,
         letter: 'Ñ',
-        chosenBy: b.playerId,
+        chosenBy: bPub,
         randomLetter: false,
       },
       {
-        playerId: b.playerId,
+        playerId: bPub,
         text: 'Mesa',
         valid: false,
         letter: 'K',
-        chosenBy: a.playerId,
+        chosenBy: aPub,
         randomLetter: false,
       },
     ]);
@@ -221,7 +230,7 @@ describe('Socket.IO', () => {
 
     // Play again.
     await a.emit('round:ready', {});
-    await b.waitFor((v) => v.phase === 'READY_CHECK' && v.ready.includes(a.playerId));
+    await b.waitFor((v) => v.phase === 'READY_CHECK' && v.ready.includes(aPub));
     await b.emit('round:ready', {});
     const next = await a.waitFor((v) => v.phase === 'PICKING' && v.round === 2);
     expect(next.reveal).toBeNull();
@@ -233,7 +242,7 @@ describe('Socket.IO', () => {
     const b2 = client(b.playerId, 'Alan');
     await connected(b2.socket);
     const resumed = await b2.waitFor((v) => v.phase === 'PICKING');
-    expect(resumed.you).toBe(b.playerId);
+    expect(resumed.you).toBe(bPub);
     expect(resumed.round).toBe(2);
     await a.waitFor((v) => v.phase === 'PICKING' && v.players.every((p) => p.connected));
 
@@ -265,21 +274,43 @@ describe('Socket.IO', () => {
     });
   });
 
-  it('limits active rooms per IP using the first X-Forwarded-For hop', async () => {
-    const headers = { 'X-Forwarded-For': '203.0.113.7, 10.0.0.1' };
+  it('limits active rooms per IP using the hop added by the trusted proxy', async () => {
+    // The proxy appends the real address (10.0.0.1); the left part is forgeable.
+    const forged = (i: number) => ({ 'X-Forwarded-For': `203.0.113.${i}, 10.0.0.1` });
     const results: AckResult<RoomView>[] = [];
     for (let i = 0; i < 4; i += 1) {
       // Different players so creating a room does not just replace the previous one.
-      const c = client(randomUUID(), 'Alan', { headers });
+      // A different forged left-hand entry each time must not reset the count.
+      const c = client(randomUUID(), 'Alan', { headers: forged(i) });
       await connected(c.socket);
       results.push(await c.emit<RoomView>('room:create', { name: 'Alan' }));
     }
     expect(results.slice(0, 3).every((r) => r.ok)).toBe(true);
     expect(results[3]).toMatchObject({ ok: false, error: { code: 'TOO_MANY_ROOMS' } });
 
-    const other = client(randomUUID(), 'Bea', { headers: { 'X-Forwarded-For': '198.51.100.1' } });
+    const other = client(randomUUID(), 'Bea', {
+      headers: { 'X-Forwarded-For': '10.0.0.1, 198.51.100.1' },
+    });
     await connected(other.socket);
     expect((await other.emit('room:create', { name: 'Bea' })).ok).toBe(true);
+  });
+
+  it('limits simultaneous connections per IP', async () => {
+    const headers = { 'X-Forwarded-For': '192.0.2.50' };
+    const sockets = Array.from({ length: 20 }, () => client(randomUUID(), 'Alan', { headers }));
+    await Promise.all(sockets.map((c) => connected(c.socket)));
+    const extra = client(randomUUID(), 'Alan', { headers });
+    const error = await new Promise<Error>((resolve) =>
+      extra.socket.once('connect_error', resolve),
+    );
+    expect(error.message).toBe('TOO_MANY_CONNECTIONS');
+
+    // Closing one frees a slot.
+    sockets[0]?.socket.disconnect();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const again = client(randomUUID(), 'Alan', { headers });
+    await connected(again.socket);
+    expect(again.socket.connected).toBe(true);
   });
 
   it('rate limits a socket that floods events', async () => {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ANSWER_GRACE_MS,
   ANSWER_MS,
@@ -98,7 +99,10 @@ function fail(code: ErrorCode, message: string): EngineResult {
 // ---------------------------------------------------------------------------
 
 interface PlayerState {
+  /** Secret handshake id. Never sent to clients. */
   playerId: string;
+  /** Random per-room id that identifies this seat in every client view. */
+  publicId: string;
   /** Normalized name as the player typed it. */
   baseName: string;
   /** Name shown to everyone, de-duplicated within the room. */
@@ -238,6 +242,7 @@ export class GameRoom {
 
     const player: PlayerState = {
       playerId,
+      publicId: randomUUID(),
       baseName: name,
       displayName: this.dedupName(name, playerId),
       connected: false,
@@ -373,7 +378,7 @@ export class GameRoom {
     const answeringVisible = phase === 'COUNTDOWN' || phase === 'ANSWERING';
 
     const players: PlayerView[] = this.players.map((p) => ({
-      playerId: p.playerId,
+      playerId: p.publicId,
       name: p.displayName,
       connected: p.connected,
       reconnectDeadline: p.connected ? null : p.reconnectDeadline,
@@ -381,7 +386,7 @@ export class GameRoom {
 
     return {
       code: this.code,
-      you: playerId,
+      you: this.publicIdOf(playerId),
       phase,
       round: this.round,
       players,
@@ -404,7 +409,7 @@ export class GameRoom {
             }
           : null,
       reveal: revealed ? this.buildReveal() : null,
-      ready: revealed ? [...this.readyIds] : [],
+      ready: revealed ? [...this.readyIds].map((id) => this.publicIdOf(id)) : [],
     };
   }
 
@@ -533,6 +538,11 @@ export class GameRoom {
     return this.picks.get(opponent.playerId)?.letter ?? null;
   }
 
+  /** Public id of a seat; views must never contain the secret playerId. */
+  private publicIdOf(playerId: string): string {
+    return this.findPlayer(playerId)?.publicId ?? '';
+  }
+
   private buildReveal(): AnswerView[] {
     const result: AnswerView[] = [];
     for (const player of this.players) {
@@ -541,11 +551,11 @@ export class GameRoom {
       if (!opponent || !pick) continue;
       const answer = this.answers.get(player.playerId) ?? { text: '', valid: false };
       result.push({
-        playerId: player.playerId,
+        playerId: player.publicId,
         text: answer.text,
         valid: answer.valid,
         letter: pick.letter,
-        chosenBy: opponent.playerId,
+        chosenBy: opponent.publicId,
         randomLetter: pick.random,
       });
     }

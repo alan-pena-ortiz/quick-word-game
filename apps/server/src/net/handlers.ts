@@ -64,6 +64,12 @@ export interface HandlerOptions {
   rateLimit?: { maxEvents: number; windowMs: number };
   /** Max active rooms created from one IP address. */
   maxRoomsPerIp?: number;
+  /** Max simultaneous sockets from one IP address. */
+  maxConnectionsPerIp?: number;
+  /** Global cap on active rooms. */
+  maxRooms?: number;
+  /** See Config.trustedProxyHops. */
+  trustedProxyHops?: number;
 }
 
 type AckResponse<T> = { ok: true; data: T } | { ok: false; error: ErrorPayload };
@@ -97,11 +103,22 @@ const PingSchema = z.object({ clientSentAt: z.number().finite() }).nullish();
 // Helpers
 // ---------------------------------------------------------------------------
 
-export function clientIp(socket: Pick<GameSocket, 'handshake'>): string {
-  const forwarded = socket.handshake.headers['x-forwarded-for'];
-  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-  const first = raw?.split(',')[0]?.trim();
-  return first || socket.handshake.address || 'unknown';
+/**
+ * Client IP as seen by the trusted reverse proxies. Proxies such as Render's
+ * append the address they received the connection from, so only the entry
+ * `trustedProxyHops` from the right is trustworthy; entries further left can
+ * be forged by the client and must never be used.
+ */
+export function clientIp(socket: Pick<GameSocket, 'handshake'>, trustedProxyHops = 1): string {
+  const fallback = socket.handshake.address || 'unknown';
+  if (trustedProxyHops <= 0) return fallback;
+  const header = socket.handshake.headers['x-forwarded-for'];
+  const raw = Array.isArray(header) ? header.join(',') : header;
+  const hops = (raw ?? '')
+    .split(',')
+    .map((hop) => hop.trim())
+    .filter((hop) => hop.length > 0);
+  return hops[hops.length - trustedProxyHops] ?? fallback;
 }
 
 function errorPayload(code: ErrorCode, message?: string): ErrorPayload {
@@ -125,6 +142,11 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
   const { store, clock, logger } = options;
   const rateLimit = options.rateLimit ?? { maxEvents: 20, windowMs: 1000 };
   const maxRoomsPerIp = options.maxRoomsPerIp ?? 10;
+  const maxConnectionsPerIp = options.maxConnectionsPerIp ?? 20;
+  const maxRooms = options.maxRooms ?? 5000;
+  const trustedProxyHops = options.trustedProxyHops ?? 1;
+  /** ip → number of open sockets. */
+  const connectionsByIp = new Map<string, number>();
 
   /** channel(code, playerId) → socket ids attached to that seat. */
   const seatSockets = new Map<string, Set<string>>();
@@ -251,8 +273,15 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
     }
     socket.data.playerId = parsed.data.playerId.toLowerCase();
     socket.data.name = normalizeName(parsed.data.name);
-    socket.data.ip = clientIp(socket);
+    socket.data.ip = clientIp(socket, trustedProxyHops);
     socket.data.roomCode = null;
+    const open = connectionsByIp.get(socket.data.ip) ?? 0;
+    if (open >= maxConnectionsPerIp) {
+      logger.warn('connection limit reached', { ip: socket.data.ip });
+      next(new Error('TOO_MANY_CONNECTIONS'));
+      return;
+    }
+    connectionsByIp.set(socket.data.ip, open + 1);
     next();
   });
 
@@ -341,6 +370,10 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
         return { ok: false, error: errorPayload('INVALID_NAME', 'Name must be 2-20 characters') };
       }
       const ip = socket.data.ip;
+      if (store.size() >= maxRooms) {
+        logger.warn('global room cap reached', { rooms: store.size() });
+        return { ok: false, error: errorPayload('TOO_MANY_ROOMS', 'Server is full, try later') };
+      }
       if (activeRoomsForIp(ip) >= maxRoomsPerIp) {
         return { ok: false, error: errorPayload('TOO_MANY_ROOMS', 'Too many active rooms') };
       }
@@ -417,6 +450,9 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
 
     socket.on('disconnect', () => {
       detach(socket);
+      const open = (connectionsByIp.get(socket.data.ip) ?? 1) - 1;
+      if (open > 0) connectionsByIp.set(socket.data.ip, open);
+      else connectionsByIp.delete(socket.data.ip);
     });
   });
 

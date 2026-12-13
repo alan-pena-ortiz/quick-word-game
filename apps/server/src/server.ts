@@ -20,6 +20,7 @@ export interface GameServerOptions {
   roomOptions?: Omit<GameRoomOptions, 'listener' | 'clock'>;
   rateLimit?: { maxEvents: number; windowMs: number };
   maxRoomsPerIp?: number;
+  maxConnectionsPerIp?: number;
   cleanupIntervalMs?: number;
 }
 
@@ -48,6 +49,7 @@ export function createGameServer(options: GameServerOptions): RunningGameServer 
   const http = createServer((req, res) => {
     // Socket.IO handles its own path; everything else lands here.
     const url = new URL(req.url ?? '/', 'http://localhost');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     applyCors(req, res, config.corsOrigins);
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -92,6 +94,9 @@ export function createGameServer(options: GameServerOptions): RunningGameServer 
     },
     rateLimit: options.rateLimit,
     maxRoomsPerIp: options.maxRoomsPerIp,
+    maxConnectionsPerIp: options.maxConnectionsPerIp ?? config.maxConnectionsPerIp,
+    maxRooms: config.maxRooms,
+    trustedProxyHops: config.trustedProxyHops,
   });
 
   const stopCleanup = startRoomCleanup(store, {

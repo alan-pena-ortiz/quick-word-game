@@ -63,6 +63,11 @@ function view(h: Harness, playerId: string): RoomView {
   return h.room.viewFor(playerId);
 }
 
+/** Public per-room id of a seat, as other players see it. */
+function pub(h: Harness, playerId: string): string {
+  return h.room.viewFor(playerId).you;
+}
+
 describe('joining', () => {
   it('starts in WAITING_PLAYERS with one player', () => {
     const h = setup();
@@ -71,7 +76,7 @@ describe('joining', () => {
     expect(v.phase).toBe('WAITING_PLAYERS');
     expect(v.round).toBe(0);
     expect(v.players).toEqual([
-      { playerId: A, name: 'Alan', connected: true, reconnectDeadline: null },
+      { playerId: pub(h, A), name: 'Alan', connected: true, reconnectDeadline: null },
     ]);
     expect(v.phaseEndsAt).toBeNull();
   });
@@ -189,8 +194,22 @@ describe('PICKING', () => {
     h.room.submitAnswer(B, 'Mesa');
     const reveal = view(h, A).reveal ?? [];
     expect(reveal).toEqual([
-      { playerId: A, text: 'Árbol', valid: true, letter: 'A', chosenBy: B, randomLetter: true },
-      { playerId: B, text: 'Mesa', valid: true, letter: 'M', chosenBy: A, randomLetter: false },
+      {
+        playerId: pub(h, A),
+        text: 'Árbol',
+        valid: true,
+        letter: 'A',
+        chosenBy: pub(h, B),
+        randomLetter: true,
+      },
+      {
+        playerId: pub(h, B),
+        text: 'Mesa',
+        valid: true,
+        letter: 'M',
+        chosenBy: pub(h, A),
+        randomLetter: false,
+      },
     ]);
   });
 });
@@ -242,8 +261,11 @@ describe('COUNTDOWN and ANSWERING', () => {
     h.time.advance(1);
     expect(h.room.currentPhase).toBe('REVEAL');
     const reveal = view(h, A).reveal ?? [];
-    expect(reveal.find((r) => r.playerId === A)).toMatchObject({ text: 'Koala', valid: true });
-    expect(reveal.find((r) => r.playerId === B)).toMatchObject({ text: '', valid: false });
+    expect(reveal.find((r) => r.playerId === pub(h, A))).toMatchObject({
+      text: 'Koala',
+      valid: true,
+    });
+    expect(reveal.find((r) => r.playerId === pub(h, B))).toMatchObject({ text: '', valid: false });
   });
 
   it('rejects an answer at 3701 ms and closes the round', () => {
@@ -275,7 +297,7 @@ describe('COUNTDOWN and ANSWERING', () => {
     expect(h.room.submitAnswer(A, 'Kiwi')).toEqual({ ok: true });
     h.room.submitAnswer(B, 'Mesa');
     const reveal = view(h, A).reveal ?? [];
-    expect(reveal.find((r) => r.playerId === A)?.text).toBe('Koala');
+    expect(reveal.find((r) => r.playerId === pub(h, A))?.text).toBe('Koala');
   });
 
   it('shows invalid and empty answers in the reveal', () => {
@@ -284,8 +306,22 @@ describe('COUNTDOWN and ANSWERING', () => {
     h.room.submitAnswer(B, '   '); // empty
     const reveal = view(h, B).reveal ?? [];
     expect(reveal).toEqual([
-      { playerId: A, text: 'Mesa', valid: false, letter: 'K', chosenBy: B, randomLetter: false },
-      { playerId: B, text: '', valid: false, letter: 'M', chosenBy: A, randomLetter: false },
+      {
+        playerId: pub(h, A),
+        text: 'Mesa',
+        valid: false,
+        letter: 'K',
+        chosenBy: pub(h, B),
+        randomLetter: false,
+      },
+      {
+        playerId: pub(h, B),
+        text: '',
+        valid: false,
+        letter: 'M',
+        chosenBy: pub(h, A),
+        randomLetter: false,
+      },
     ]);
   });
 
@@ -333,7 +369,7 @@ describe('REVEAL and READY_CHECK', () => {
   it('first ready moves to READY_CHECK, both ready start a new round', () => {
     expect(h.room.ready(A)).toEqual({ ok: true });
     expect(h.room.currentPhase).toBe('READY_CHECK');
-    expect(view(h, B).ready).toEqual([A]);
+    expect(view(h, B).ready).toEqual([pub(h, A)]);
     expect(view(h, B).reveal).toHaveLength(2);
     expect(h.room.ready(A)).toEqual({ ok: true }); // idempotent
     expect(h.room.currentPhase).toBe('READY_CHECK');
@@ -394,7 +430,7 @@ describe('disconnection and reconnection', () => {
       expect(v.answering).toBeNull();
       expect(v.yourLetter).toBeNull();
       expect(v.players[1]).toEqual({
-        playerId: B,
+        playerId: pub(h, B),
         name: 'Andrea',
         connected: false,
         reconnectDeadline: h.time.now() + 30_000,
@@ -435,7 +471,7 @@ describe('disconnection and reconnection', () => {
     expect(h.released).toEqual([B]);
     const v = view(h, A);
     expect(v.phase).toBe('WAITING_PLAYERS');
-    expect(v.players.map((p) => p.playerId)).toEqual([A]);
+    expect(v.players.map((p) => p.playerId)).toEqual([pub(h, A)]);
     // The seat is free for someone else, and a new round starts.
     expect(h.room.join(C, 'Carla')).toEqual({ ok: true });
     expect(h.room.currentPhase).toBe('PICKING');
@@ -545,8 +581,16 @@ describe('views never leak secrets', () => {
 
   it('every view is addressed to its player', () => {
     const h = setupPicking();
-    expect(view(h, A).you).toBe(A);
-    expect(view(h, B).you).toBe(B);
+    const a = view(h, A);
+    const b = view(h, B);
+    // Views carry random public ids, never the secret handshake ids.
+    expect(a.you).not.toBe(A);
+    expect(b.you).not.toBe(B);
+    expect(a.you).not.toBe(b.you);
+    expect(a.players.map((p) => p.playerId)).toEqual([a.you, b.you]);
+    expect(b.players.map((p) => p.playerId)).toEqual([a.you, b.you]);
+    expect(JSON.stringify(a)).not.toContain(B);
+    expect(JSON.stringify(b)).not.toContain(A);
     expect(view(h, A).code).toBe('abcdefgh');
   });
 });

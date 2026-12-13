@@ -132,6 +132,7 @@ export const strings = {
       RATE_LIMITED: '¡Más despacio, velocista! Intenta de nuevo en un momento.',
       TOO_MANY_ROOMS: 'Ya tienes demasiadas salas abiertas.',
       INVALID_AUTH: 'No pudimos identificarte. Revisa tu nombre e inténtalo otra vez.',
+      TOO_MANY_CONNECTIONS: 'Hay demasiadas pestañas abiertas desde tu red. Cierra algunas.',
     } satisfies Record<ErrorCode, string>,
     unknownError: 'Ups, algo salió mal. Intenta de nuevo.',
   },
