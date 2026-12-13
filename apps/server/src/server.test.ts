@@ -25,6 +25,8 @@ const config: Config = {
   trustedProxyHops: 1,
   maxConnectionsPerIp: 20,
   maxRooms: 5000,
+  // High here so wrong-code tests do not add up; one test below uses its own server.
+  maxFailedJoinsPerMinute: 1000,
 };
 
 let server: RunningGameServer;
@@ -351,11 +353,11 @@ describe('Socket.IO', () => {
   it('reports ROOM_NOT_FOUND, INVALID_NAME and NOT_IN_ROOM', async () => {
     const a = client();
     await connected(a.socket);
-    expect(await a.emit('room:join', { code: 'abcdefgh', name: 'Alan' })).toMatchObject({
+    expect(await a.emit('room:join', { code: 'abcdef', name: 'Alan' })).toMatchObject({
       ok: false,
       error: { code: 'ROOM_NOT_FOUND' },
     });
-    expect(await a.emit('room:join', { code: 'short', name: 'Alan' })).toMatchObject({
+    expect(await a.emit('room:join', { code: 'abc', name: 'Alan' })).toMatchObject({
       ok: false,
       error: { code: 'INVALID_PAYLOAD' },
     });
@@ -494,6 +496,84 @@ describe('Socket.IO', () => {
     expect(again.socket.connected).toBe(true);
   });
 
+  it('joins with a typed code: case, spaces and the 6-character length', async () => {
+    const a = client(randomUUID(), 'Alan');
+    const b = client(randomUUID(), 'Bea');
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+    if (!created.ok) throw new Error('room:create failed');
+    const { code } = created.data;
+    expect(code).toMatch(/^[a-z2-9]{6}$/);
+
+    const joined = await b.emit<RoomView>('room:join', {
+      code: `  ${code.toUpperCase()} `,
+      name: 'Bea',
+    });
+    expect(joined.ok).toBe(true);
+    if (joined.ok) expect(joined.data.code).toBe(code);
+  });
+
+  it('limits wrong room codes per IP so codes cannot be guessed', async () => {
+    const limited = createGameServer({
+      config: { ...config, maxFailedJoinsPerMinute: 3 },
+      logger: silentLogger,
+    });
+    const port = await limited.listen(0);
+    const open = (ip: string, name: string) => {
+      const socket: Client = connect(`http://127.0.0.1:${port}`, {
+        auth: { playerId: randomUUID(), name },
+        transports: ['websocket'],
+        forceNew: true,
+        reconnection: false,
+        extraHeaders: { 'X-Forwarded-For': ip },
+      });
+      clients.push(socket);
+      return socket;
+    };
+    const join = (socket: Client, code: string) =>
+      new Promise<AckResult<RoomView>>((resolve) => {
+        (socket.emit as (e: string, p: unknown, ack: (r: AckResult<RoomView>) => void) => void)(
+          'room:join',
+          { code, name: 'Eve' },
+          resolve,
+        );
+      });
+    try {
+      const host = open('192.0.2.70', 'Alan');
+      const guesser = open('192.0.2.71', 'Eve');
+      await Promise.all([connected(host), connected(guesser)]);
+      const created = await new Promise<AckResult<RoomView>>((resolve) => {
+        (host.emit as (e: string, p: unknown, ack: (r: AckResult<RoomView>) => void) => void)(
+          'room:create',
+          { name: 'Alan' },
+          resolve,
+        );
+      });
+      if (!created.ok) throw new Error('room:create failed');
+      const realCode = created.data.code;
+      const wrong = realCode === 'aaaaaa' ? 'bbbbbb' : 'aaaaaa';
+
+      for (let i = 0; i < 3; i += 1) {
+        expect(await join(guesser, wrong)).toMatchObject({
+          ok: false,
+          error: { code: 'ROOM_NOT_FOUND' },
+        });
+      }
+      // Over the limit, even the right code is refused from that IP.
+      expect(await join(guesser, realCode)).toMatchObject({
+        ok: false,
+        error: { code: 'RATE_LIMITED' },
+      });
+
+      // Another IP is not affected.
+      const friend = open('192.0.2.72', 'Bea');
+      await connected(friend);
+      expect((await join(friend, realCode)).ok).toBe(true);
+    } finally {
+      await limited.close();
+    }
+  });
+
   it('rate limits a socket that floods events', async () => {
     const a = client();
     await connected(a.socket);
@@ -504,5 +584,86 @@ describe('Socket.IO', () => {
     // 20 events per second are allowed; the rest of the burst is rejected.
     expect(limited.length).toBeGreaterThanOrEqual(1);
     expect(responses.length - limited.length).toBeLessThanOrEqual(20 * 2);
+  });
+});
+
+describe('room settings', () => {
+  function ipClient(ip: string, name = 'Alan') {
+    return client(randomUUID(), name, { headers: { 'X-Forwarded-For': ip } });
+  }
+
+  it('creates a room with mode, rounds and write time', async () => {
+    const a = ipClient('198.19.1.1');
+    await connected(a.socket);
+    const created = await a.emit<RoomView>('room:create', {
+      name: 'Alan',
+      mode: 'normal',
+      rounds: 7,
+      writeSeconds: 5,
+    });
+    if (!created.ok) throw new Error('room:create failed');
+    expect(created.data).toMatchObject({ mode: 'normal', writeMs: 5000, matchCancelled: false });
+    expect(created.data.match).toMatchObject({ roundsLimit: 7, roundsPlayed: 0 });
+  });
+
+  it('keeps v1 behaviour for old clients that send only a name', async () => {
+    const a = ipClient('198.19.2.1');
+    await connected(a.socket);
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+    if (!created.ok) throw new Error('room:create failed');
+    // The test server shortens the default write time to 300 ms.
+    expect(created.data).toMatchObject({ mode: 'normal', writeMs: 300, match: null });
+  });
+
+  it.each([
+    ['an unknown round limit', { rounds: 4 }],
+    ['zero rounds', { rounds: 0 }],
+    ['a write time above 6 s', { writeSeconds: 7 }],
+    ['a write time below 3 s', { writeSeconds: 2 }],
+    ['a fractional write time', { writeSeconds: 3.5 }],
+    ['a write time as text', { writeSeconds: '4' }],
+    ['an unknown mode', { mode: 'chaos' }],
+    ['Basta against the computer', { mode: 'basta', vsBot: true }],
+  ])('rejects %s', async (_label, settings) => {
+    const a = ipClient('198.19.3.1');
+    await connected(a.socket);
+    expect(await a.emit('room:create', { name: 'Alan', ...settings })).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PAYLOAD' },
+    });
+  });
+
+  it('plays a Basta round: same letter and topic, first right word scores', async () => {
+    const a = ipClient('198.19.4.1', 'Alan');
+    const b = ipClient('198.19.4.2', 'Bea');
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', {
+      name: 'Alan',
+      mode: 'basta',
+      rounds: 3,
+      writeSeconds: 4,
+    });
+    if (!created.ok) throw new Error('room:create failed');
+    expect((await b.emit('room:join', { code: created.data.code, name: 'Bea' })).ok).toBe(true);
+
+    const ca = await a.waitFor((v) => v.phase === 'COUNTDOWN');
+    const cb = await b.waitFor((v) => v.phase === 'COUNTDOWN');
+    expect(ca.yourLetter).toBeTruthy();
+    expect(ca.yourLetter).toBe(cb.yourLetter);
+    expect(ca.topic).toBeTruthy();
+    expect(ca.topic).toBe(cb.topic);
+    expect(ca.answering && ca.answering.answerEndsAt - ca.answering.answerStartsAt).toBe(4000);
+    // No PICKING phase was ever sent.
+    expect(a.states.some((v) => v.phase === 'PICKING')).toBe(false);
+
+    await b.waitFor((v) => v.phase === 'ANSWERING', 5000);
+    expect(await b.emit('round:answer', { text: `${cb.yourLetter}uchis` })).toEqual({
+      ok: true,
+      data: null,
+    });
+    const rb = await b.waitFor((v) => v.phase === 'REVEAL');
+    expect(rb.outcome).toMatchObject({ reason: 'VALID_WORD', winner: rb.you });
+    expect(rb.match?.scores[rb.you]).toBe(1);
+    expect(rb.match?.roundsPlayed).toBe(1);
   });
 });

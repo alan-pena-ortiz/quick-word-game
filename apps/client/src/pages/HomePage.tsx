@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { CreateOptionsForm } from '../components/CreateOptions';
+import { JoinByCode } from '../components/JoinByCode';
 import { TopBar } from '../components/TopBar';
 import { useGame } from '../game/GameContext';
 import { useServerHealth } from '../hooks/useServerHealth';
+import { loadCreateOptions, saveCreateOptions, type CreateOptions } from '../lib/createOptions';
 import { strings } from '../strings';
 
 function ServerNotice({ connected, onRetry }: { connected: boolean; onRetry: () => void }) {
@@ -31,6 +34,7 @@ export function HomePage() {
   const navigate = useNavigate();
   const [creating, setCreating] = useState<'room' | 'bot' | null>(null);
   const [healthAttempt, setHealthAttempt] = useState(0);
+  const [options, setOptions] = useState<CreateOptions>(() => loadCreateOptions());
   const connected = status === 'connected';
   // Coming back home (e.g. browser Back) frees the seat in the previous room.
   // Captured on mount only: creating a room from here must not leave it again.
@@ -41,7 +45,7 @@ export function HomePage() {
 
   const handleCreate = async (vsBot: boolean) => {
     setCreating(vsBot ? 'bot' : 'room');
-    const code = await createRoom(vsBot ? { vsBot: true } : undefined);
+    const code = await createRoom(vsBot ? { ...options, vsBot: true } : options);
     setCreating(null);
     if (code) void navigate(`/s/${code}`);
   };
@@ -58,6 +62,14 @@ export function HomePage() {
         <h1 className="title title--xl">{strings.home.greeting(identity.name)}</h1>
         <p className="subtitle">{strings.tagline}</p>
         <p className="subtitle">{strings.home.pitch}</p>
+        <CreateOptionsForm
+          value={options}
+          disabled={creating !== null}
+          onChange={(next) => {
+            setOptions(next);
+            saveCreateOptions(next);
+          }}
+        />
         <button
           type="button"
           className="button button--primary button--big"
@@ -71,15 +83,22 @@ export function HomePage() {
               ? strings.home.creating
               : strings.home.createRoom}
         </button>
-        <button
-          type="button"
-          className="button button--secondary"
-          data-testid="play-bot"
+        {/* The computer cannot play Basta. */}
+        {options.mode !== 'basta' && (
+          <button
+            type="button"
+            className="button button--secondary"
+            data-testid="play-bot"
+            disabled={!connected || creating !== null}
+            onClick={() => void handleCreate(true)}
+          >
+            {creating === 'bot' ? strings.home.startingBot : strings.home.playBot}
+          </button>
+        )}
+        <JoinByCode
           disabled={!connected || creating !== null}
-          onClick={() => void handleCreate(true)}
-        >
-          {creating === 'bot' ? strings.home.startingBot : strings.home.playBot}
-        </button>
+          onJoin={(code) => void navigate(`/s/${code}`)}
+        />
         <ServerNotice
           key={healthAttempt}
           connected={connected}

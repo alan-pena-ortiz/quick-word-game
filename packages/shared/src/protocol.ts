@@ -3,6 +3,9 @@ import type { Letter } from './alphabet';
 export type Phase =
   'WAITING_PLAYERS' | 'PICKING' | 'COUNTDOWN' | 'ANSWERING' | 'REVEAL' | 'READY_CHECK';
 
+/** Normal: each player picks the opponent's letter. Basta: shared letter and topic. */
+export type GameMode = 'normal' | 'basta';
+
 export interface PlayerView {
   /**
    * Public, random per-room id of this seat. It is NOT the secret playerId sent
@@ -55,6 +58,22 @@ export interface RoundOutcome {
   winner: string | null;
 }
 
+/** Score and progress of the current match. Ids are public per-room ids. */
+export interface MatchView {
+  /** Number of rounds in the match. */
+  roundsLimit: number;
+  /** Rounds finished so far (time-up rounds count). */
+  roundsPlayed: number;
+  /** Points per player, keyed by public id. */
+  scores: Record<string, number>;
+  /** The round limit was reached with a tie: the next point wins. */
+  suddenDeath: boolean;
+  /** True once the match has a winner; "Play again" then starts a new match. */
+  finished: boolean;
+  /** Match winner (set when finished). */
+  winner: string | null;
+}
+
 /**
  * Room state as seen by one specific player. Secret data (the opponent's
  * letter before the countdown, the opponent's answer before the reveal) is
@@ -65,6 +84,9 @@ export interface RoomView {
   /** Your own public per-room id (see PlayerView.playerId). */
   you: string;
   phase: Phase;
+  mode: GameMode;
+  /** Time each player has to type a word, in ms. */
+  writeMs: number;
   round: number;
   players: PlayerView[];
   /** Server epoch ms when the current phase ends (null when it has no deadline). */
@@ -90,6 +112,25 @@ export interface RoomView {
   outcome: RoundOutcome | null;
   /** Player ids who pressed "Play again". */
   ready: string[];
+  /** Basta topic of the current round (from COUNTDOWN onwards); null in Normal mode. */
+  topic: string | null;
+  /** Current match; null for rooms with unlimited rounds (old clients). */
+  match: MatchView | null;
+  /** True when the last match was cancelled because a player left; cleared when a new match starts. */
+  matchCancelled: boolean;
+}
+
+/** Room settings chosen by the creator. */
+export interface CreateRoomPayload {
+  name: string;
+  /** Seats the computer player as the opponent, so the round starts at once. Not allowed in Basta. */
+  vsBot?: boolean;
+  /** Defaults to 'normal'. */
+  mode?: GameMode;
+  /** One of ROUND_OPTIONS. Omitted by old clients: unlimited rounds without score. */
+  rounds?: number;
+  /** Whole seconds in [WRITE_SECONDS_MIN, WRITE_SECONDS_MAX]. Defaults to 3. */
+  writeSeconds?: number;
 }
 
 export type ErrorCode =
@@ -122,8 +163,7 @@ export interface HandshakeAuth {
 }
 
 export interface ClientToServerEvents {
-  /** `vsBot` seats the computer player as the opponent, so the round starts at once. */
-  'room:create': (payload: { name: string; vsBot?: boolean }, ack: Ack<RoomView>) => void;
+  'room:create': (payload: CreateRoomPayload, ack: Ack<RoomView>) => void;
   'room:join': (payload: { code: string; name: string }, ack: Ack<RoomView>) => void;
   'room:leave': (payload: Record<string, never>, ack?: Ack<null>) => void;
   'player:rename': (payload: { name: string }, ack?: Ack<null>) => void;

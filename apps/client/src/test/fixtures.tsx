@@ -10,7 +10,7 @@ export const OPPONENT = 'player-opp';
 
 export function makeView(overrides: Partial<RoomView> = {}): RoomView {
   return {
-    code: 'abcd2345',
+    code: 'abcd23',
     you: ME,
     phase: 'WAITING_PLAYERS',
     round: 1,
@@ -25,6 +25,11 @@ export function makeView(overrides: Partial<RoomView> = {}): RoomView {
     reveal: null,
     outcome: null,
     ready: [],
+    mode: 'normal',
+    writeMs: 3000,
+    topic: null,
+    match: null,
+    matchCancelled: false,
     ...overrides,
   };
 }

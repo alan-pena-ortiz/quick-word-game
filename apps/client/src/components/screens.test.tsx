@@ -1,10 +1,15 @@
 import { ALPHABET, type RoomView, type RoundEndReason } from '@qwg/shared';
 import { act, fireEvent, screen } from '@testing-library/react';
+import { Route, Routes, useParams } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PhaseScreen } from '../pages/RoomPage';
 import { HomePage } from '../pages/HomePage';
 import { ME, OPPONENT, makeGame, makeView, renderWithGame } from '../test/fixtures';
 import { strings } from '../strings';
+
+function RouteCode() {
+  return <p data-testid="route-code">{useParams().code}</p>;
+}
 
 function renderPhase(view: ReturnType<typeof makeView>, gameOverrides = {}) {
   const game = makeGame({ view, ...gameOverrides });
@@ -19,14 +24,27 @@ describe('waiting room', () => {
     renderPhase(view);
 
     expect(screen.getByTestId('phase').dataset.phase).toBe('WAITING_PLAYERS');
-    expect(screen.getByTestId('room-link').textContent).toBe(`${location.origin}/s/abcd2345`);
+    expect(screen.getByTestId('room-link').textContent).toBe(`${location.origin}/s/abcd23`);
     expect(screen.getByText(strings.waiting.waitingFriend)).toBeTruthy();
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('copy-link-button'));
     });
-    expect(writeText).toHaveBeenCalledWith(`${location.origin}/s/abcd2345`);
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/s/abcd23`);
     expect(screen.getByTestId('copy-feedback').textContent).toBe(strings.waiting.copied);
+  });
+
+  it('shows the room code in uppercase and copies it', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderPhase(makeView({ players: [makeView().players[0]!] }));
+
+    expect(screen.getByTestId('room-code').textContent).toBe('ABCD23');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('copy-code'));
+    });
+    expect(writeText).toHaveBeenCalledWith('ABCD23');
+    expect(screen.getByTestId('copy-feedback').textContent).toBe(strings.waiting.codeCopied);
   });
 });
 
@@ -391,7 +409,42 @@ describe('home', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('play-bot'));
     });
-    expect(game.createRoom).toHaveBeenCalledWith({ vsBot: true });
+    expect(game.createRoom).toHaveBeenCalledWith({
+      mode: 'normal',
+      rounds: 5,
+      writeSeconds: 3,
+      vsBot: true,
+    });
+  });
+
+  it('enables joining only with a well-formed code', () => {
+    renderWithGame(<HomePage />);
+    const input = screen.getByTestId('join-code-input');
+    const submit = screen.getByTestId('join-code-submit') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+
+    // Too short.
+    fireEvent.change(input, { target: { value: 'k7m2' } });
+    expect(submit.disabled).toBe(true);
+    // 'o' and '1' are not in the code alphabet.
+    fireEvent.change(input, { target: { value: 'k7mo21' } });
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText(strings.home.joinCodeInvalid)).toBeTruthy();
+    // Uppercase, spaces and dashes are fine.
+    fireEvent.change(input, { target: { value: ' K7M-2QX ' } });
+    expect(submit.disabled).toBe(false);
+  });
+
+  it('opens the room route for a typed code', () => {
+    renderWithGame(
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/s/:code" element={<RouteCode />} />
+      </Routes>,
+    );
+    fireEvent.change(screen.getByTestId('join-code-input'), { target: { value: 'K7M 2QX' } });
+    fireEvent.submit(screen.getByTestId('join-code-form'));
+    expect(screen.getByTestId('route-code').textContent).toBe('k7m2qx');
   });
 
   it('disables room creation while connecting', () => {
@@ -400,5 +453,6 @@ describe('home', () => {
     expect(button.disabled).toBe(true);
     expect(button.textContent).toBe(strings.home.connecting);
     expect((screen.getByTestId('play-bot') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('join-code-submit') as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -2,6 +2,7 @@ import type { RoomView } from '@qwg/shared';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ConnectingScreen } from '../components/ConnectingScreen';
+import { MatchInfo } from '../components/MatchInfo';
 import { RevealScreen } from '../components/RevealScreen';
 import { RoundScreen } from '../components/RoundScreen';
 import { RoomFullScreen, RoomNotFoundScreen } from '../components/SpecialScreens';
@@ -9,6 +10,7 @@ import { StatusBanners } from '../components/StatusBanners';
 import { TopBar } from '../components/TopBar';
 import { WaitingRoom } from '../components/WaitingRoom';
 import { useGame } from '../game/GameContext';
+import { loadCreateOptions } from '../lib/createOptions';
 
 /** Renders the screen for the current phase. Pure function of the view. */
 export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => void }) {
@@ -20,7 +22,12 @@ export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => 
       {!inRound && <TopBar />}
       <StatusBanners view={view} />
       <main className="screen phase" data-testid="phase" data-phase={view.phase}>
-        {view.phase === 'WAITING_PLAYERS' && <WaitingRoom view={view} onLeave={onLeave} />}
+        {view.phase === 'WAITING_PLAYERS' && (
+          <>
+            <MatchInfo view={view} />
+            <WaitingRoom view={view} onLeave={onLeave} />
+          </>
+        )}
         {inRound && <RoundScreen key={view.round} view={view} />}
         {(view.phase === 'REVEAL' || view.phase === 'READY_CHECK') && (
           <RevealScreen view={view} onReady={ready} onLeave={onLeave} />
@@ -48,7 +55,7 @@ export function RoomPage() {
 
   const createOwnRoom = async () => {
     setCreating(true);
-    const newCode = await createRoom();
+    const newCode = await createRoom(loadCreateOptions());
     setCreating(false);
     if (newCode) void navigate(`/s/${newCode}`);
   };

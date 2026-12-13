@@ -5,6 +5,9 @@ import {
   BOT_NAME,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  ROUND_OPTIONS,
+  WRITE_SECONDS_MAX,
+  WRITE_SECONDS_MIN,
   isValidName,
   normalizeName,
 } from '@qwg/shared';
@@ -16,7 +19,7 @@ import type {
   ServerToClientEvents,
 } from '@qwg/shared';
 import { GameRoom } from '../game/engine';
-import type { Clock, EngineResult, GameRoomOptions } from '../game/engine';
+import type { Clock, EngineResult, GameRoomOptions, RoomSettings } from '../game/engine';
 import type { RoomStore } from '../rooms/RoomStore';
 
 // ---------------------------------------------------------------------------
@@ -71,6 +74,11 @@ export interface HandlerOptions {
   maxRooms?: number;
   /** See Config.trustedProxyHops. */
   trustedProxyHops?: number;
+  /**
+   * Failed room:join attempts (unknown code) allowed per IP per window. Room
+   * codes are short, so this keeps them from being guessed by brute force.
+   */
+  failedJoinLimit?: { maxFailures: number; windowMs: number };
 }
 
 type AckResponse<T> = { ok: true; data: T } | { ok: false; error: ErrorPayload };
@@ -92,7 +100,16 @@ const RoomCodeSchema = z
   .toLowerCase()
   .regex(new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`));
 
-const CreateSchema = z.object({ name: NameSchema, vsBot: z.boolean().optional() });
+const CreateSchema = z
+  .object({
+    name: NameSchema,
+    vsBot: z.boolean().optional(),
+    mode: z.enum(['normal', 'basta']).optional(),
+    rounds: z.union(ROUND_OPTIONS.map((n) => z.literal(n))).optional(),
+    writeSeconds: z.int().min(WRITE_SECONDS_MIN).max(WRITE_SECONDS_MAX).optional(),
+  })
+  // The computer player cannot play Basta.
+  .refine((p) => !(p.vsBot && p.mode === 'basta'), { message: 'Basta needs two players' });
 const JoinSchema = z.object({ code: RoomCodeSchema, name: NameSchema });
 const RenameSchema = z.object({ name: NameSchema });
 const PickSchema = z.object({ letter: z.enum(ALPHABET) });
@@ -146,6 +163,9 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? 20;
   const maxRooms = options.maxRooms ?? 5000;
   const trustedProxyHops = options.trustedProxyHops ?? 1;
+  const failedJoinLimit = options.failedJoinLimit ?? { maxFailures: 10, windowMs: 60_000 };
+  /** ip → failed join attempts in the current fixed window. */
+  const failedJoins = new Map<string, { windowStart: number; count: number }>();
   /** ip → number of open sockets. */
   const connectionsByIp = new Map<string, number>();
 
@@ -164,11 +184,12 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
     }
   }
 
-  function createRoom(): GameRoom {
+  function createRoom(settings: Partial<RoomSettings>): GameRoom {
     return store.create(
       (code) =>
         new GameRoom(code, {
           ...options.roomOptions,
+          settings: { ...options.roomOptions?.settings, ...settings },
           clock,
           listener: {
             onChange: broadcast,
@@ -264,6 +285,38 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
     forgetSeat(code, playerId);
     room?.leave(playerId);
     if (room && room.humanCount === 0 && store.delete(code)) onRoomsDeleted([code]);
+  }
+
+  // ----- Failed join attempts ----------------------------------------------
+
+  function failedJoinEntry(ip: string): { windowStart: number; count: number } | undefined {
+    const entry = failedJoins.get(ip);
+    if (entry && clock.now() - entry.windowStart >= failedJoinLimit.windowMs) {
+      failedJoins.delete(ip);
+      return undefined;
+    }
+    return entry;
+  }
+
+  function tooManyFailedJoins(ip: string): boolean {
+    return (failedJoinEntry(ip)?.count ?? 0) >= failedJoinLimit.maxFailures;
+  }
+
+  function recordFailedJoin(ip: string): void {
+    const entry = failedJoinEntry(ip);
+    if (entry) {
+      entry.count += 1;
+      if (entry.count === failedJoinLimit.maxFailures) logger.warn('join attempts limited', { ip });
+      return;
+    }
+    // Keep the map bounded: drop expired windows before adding a new one.
+    if (failedJoins.size >= 10_000) {
+      const now = clock.now();
+      for (const [key, value] of failedJoins) {
+        if (now - value.windowStart >= failedJoinLimit.windowMs) failedJoins.delete(key);
+      }
+    }
+    failedJoins.set(ip, { windowStart: clock.now(), count: 1 });
   }
 
   function currentRoom(socket: GameSocket): GameRoom | undefined {
@@ -373,7 +426,7 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       socket.emit('room:state', previousRoom.viewFor(playerId));
     }
 
-    on('room:create', CreateSchema, ({ name, vsBot }) => {
+    on('room:create', CreateSchema, ({ name, vsBot, mode, rounds, writeSeconds }) => {
       if (!isValidName(name)) {
         return { ok: false, error: errorPayload('INVALID_NAME', 'Name must be 2-20 characters') };
       }
@@ -388,7 +441,11 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       const oldCode = playerRoom.get(playerId);
       if (oldCode) leaveRoom(playerId, oldCode);
 
-      const room = createRoom();
+      const room = createRoom({
+        mode: mode ?? 'normal',
+        rounds: rounds ?? null,
+        ...(writeSeconds !== undefined ? { answerMs: writeSeconds * 1000 } : {}),
+      });
       let rooms = roomsByIp.get(ip);
       if (!rooms) {
         rooms = new Set();
@@ -400,13 +457,25 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       if (!result.ok) return fromEngine(result) as AckResponse<RoomView>;
       if (vsBot) room.addBot(BOT_NAME);
       socket.data.name = normalizeName(name);
-      logger.info('room created', { room: room.code, vsBot: vsBot === true });
+      logger.info('room created', {
+        room: room.code,
+        vsBot: vsBot === true,
+        mode: room.gameMode,
+        rounds: rounds ?? null,
+      });
       return joined(room);
     });
 
     on('room:join', JoinSchema, ({ code, name }) => {
+      const ip = socket.data.ip;
+      if (tooManyFailedJoins(ip)) {
+        return { ok: false, error: errorPayload('RATE_LIMITED', 'Too many wrong codes, wait') };
+      }
       const room = store.get(code);
-      if (!room) return { ok: false, error: errorPayload('ROOM_NOT_FOUND', 'Room not found') };
+      if (!room) {
+        recordFailedJoin(ip);
+        return { ok: false, error: errorPayload('ROOM_NOT_FOUND', 'Room not found') };
+      }
       const result = room.join(playerId, name);
       if (!result.ok) return fromEngine(result) as AckResponse<RoomView>;
       const oldCode = playerRoom.get(playerId);

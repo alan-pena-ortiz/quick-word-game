@@ -1,4 +1,4 @@
-import type { AnswerView, RoomView, RoundOutcome } from '@qwg/shared';
+import type { AnswerView, MatchView, RoomView, RoundOutcome } from '@qwg/shared';
 import { getOpponent, playerName } from '../game/selectors';
 import { strings } from '../strings';
 import { Confetti } from './Confetti';
@@ -63,12 +63,17 @@ function RevealCard({
       <p className={hasText ? 'reveal-card__word' : 'reveal-card__word reveal-card__word--empty'}>
         {hasText ? `“${answer.text}”` : strings.reveal.noAnswer}
       </p>
-      <p className="reveal-card__meta">
-        <span className="letter-chip">{answer.letter}</span>
-        {strings.reveal.chose(chooser, answer.letter, name)}
-      </p>
-      {answer.randomLetter && (
-        <p className="reveal-card__note">{strings.reveal.randomLetter(chooser)}</p>
+      {/* In Basta the server deals one letter to both players: nobody chose it. */}
+      {view.mode !== 'basta' && (
+        <>
+          <p className="reveal-card__meta">
+            <span className="letter-chip">{answer.letter}</span>
+            {strings.reveal.chose(chooser, answer.letter, name)}
+          </p>
+          {answer.randomLetter && (
+            <p className="reveal-card__note">{strings.reveal.randomLetter(chooser)}</p>
+          )}
+        </>
       )}
     </article>
   );
@@ -113,6 +118,81 @@ function OutcomeBanner({ view, outcome }: { view: RoomView; outcome: RoundOutcom
   );
 }
 
+/** Points per player, you first. */
+function Scoreboard({ view, match }: { view: RoomView; match: MatchView }) {
+  const players = [...view.players].sort((a, b) =>
+    a.playerId === view.you ? -1 : b.playerId === view.you ? 1 : 0,
+  );
+  return (
+    <div className="card scoreboard" data-testid="scoreboard">
+      <p className="scoreboard__title">
+        {strings.match.scoreboard} ·{' '}
+        <span data-testid="match-progress">
+          {strings.match.roundOf(
+            Math.min(match.roundsPlayed, match.roundsLimit),
+            match.roundsLimit,
+          )}
+        </span>
+      </p>
+      <ul className="scoreboard__list">
+        {players.map((player) => {
+          const points = match.scores[player.playerId] ?? 0;
+          return (
+            <li
+              key={player.playerId}
+              className={
+                match.winner === player.playerId
+                  ? 'scoreboard__row scoreboard__row--winner'
+                  : 'scoreboard__row'
+              }
+            >
+              <span className="scoreboard__name">
+                {player.name}
+                {player.playerId === view.you && <span className="tag">{strings.reveal.you}</span>}
+              </span>
+              <span
+                className="scoreboard__points"
+                data-testid={`score-${player.playerId}`}
+                aria-label={strings.match.points(points)}
+              >
+                {points}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {match.suddenDeath && (
+        <p className="scoreboard__sudden" data-testid="sudden-death">
+          {strings.match.suddenDeath}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Big announcement of the match winner. */
+function MatchWinnerBanner({ view, match }: { view: RoomView; match: MatchView }) {
+  const youWon = match.winner === view.you;
+  const opponent = getOpponent(view);
+  const yours = match.scores[view.you] ?? 0;
+  const theirs = opponent ? (match.scores[opponent.playerId] ?? 0) : 0;
+  return (
+    <div
+      className={`match-winner match-winner--${youWon ? 'you' : 'opponent'}`}
+      data-testid="match-winner"
+      data-result={youWon ? 'you' : 'opponent'}
+      role="status"
+    >
+      <p className="match-winner__title">
+        {youWon
+          ? strings.match.youWonMatch
+          : strings.match.opponentWonMatch(playerName(view, match.winner ?? ''))}
+      </p>
+      <p className="match-winner__score">{strings.match.finalScore(yours, theirs)}</p>
+    </div>
+  );
+}
+
 export function RevealScreen({
   view,
   onReady,
@@ -129,12 +209,22 @@ export function RevealScreen({
   const youReady = view.ready.includes(view.you);
   const opponentReady = opponent ? view.ready.includes(opponent.playerId) : false;
   const youWon = view.outcome !== null && view.outcome.winner === view.you;
+  const match = view.match;
+  const finished = match?.finished === true;
+  const bastaLetter = answers[0]?.letter;
 
   return (
     <section className="stack reveal">
-      {youWon && <Confetti key={view.round} />}
+      {(youWon || (finished && match.winner === view.you)) && <Confetti key={view.round} />}
+      {finished && <MatchWinnerBanner view={view} match={match} />}
       <h1 className="title">{strings.reveal.round(view.round)}</h1>
+      {view.mode === 'basta' && view.topic !== null && bastaLetter && (
+        <p className="topic-badge" data-testid="reveal-topic">
+          {strings.reveal.bastaMeta(bastaLetter, view.topic)}
+        </p>
+      )}
       {view.outcome && <OutcomeBanner view={view} outcome={view.outcome} />}
+      {match && <Scoreboard view={view} match={match} />}
       {answers.map((answer, index) => (
         <RevealCard key={answer.playerId} view={view} answer={answer} index={index} />
       ))}
@@ -146,11 +236,16 @@ export function RevealScreen({
           disabled={youReady}
           onClick={onReady}
         >
-          {strings.reveal.playAgain}
+          {finished ? strings.match.newMatch : strings.reveal.playAgain}
         </button>
         <p className="reveal__status" role="status" data-testid="ready-status">
           {youReady && opponent && !opponentReady && strings.reveal.waitingFor(opponent.name)}
-          {!youReady && opponentReady && opponent && strings.reveal.opponentReady(opponent.name)}
+          {!youReady &&
+            opponentReady &&
+            opponent &&
+            (finished
+              ? strings.match.opponentReadyMatch(opponent.name)
+              : strings.reveal.opponentReady(opponent.name))}
         </p>
         <button
           type="button"

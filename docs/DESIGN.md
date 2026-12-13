@@ -283,13 +283,14 @@ Server-side input validation uses `zod`.
 
 ## 11. Environment variables
 
-| Variable                  | Where  | Example                              |
-| ------------------------- | ------ | ------------------------------------ |
-| `PORT`                    | server | `3001`                               |
-| `CORS_ORIGIN`             | server | `https://quick-word-game.vercel.app` |
-| `ROOM_TTL_MINUTES`        | server | `30`                                 |
-| `RECONNECT_GRACE_SECONDS` | server | `30`                                 |
-| `VITE_SERVER_URL`         | client | `https://qwg-server.onrender.com`    |
+| Variable                      | Where  | Example                              |
+| ----------------------------- | ------ | ------------------------------------ |
+| `PORT`                        | server | `3001`                               |
+| `CORS_ORIGIN`                 | server | `https://quick-word-game.vercel.app` |
+| `ROOM_TTL_MINUTES`            | server | `30`                                 |
+| `RECONNECT_GRACE_SECONDS`     | server | `30`                                 |
+| `VITE_SERVER_URL`             | client | `https://qwg-server.onrender.com`    |
+| `MAX_FAILED_JOINS_PER_MINUTE` | server | `10`                                 |
 
 Game constants (`shared`): `PICK_SECONDS = 5`, `COUNTDOWN_SECONDS = 3`, `ANSWER_MS = 3000`, `ANSWER_GRACE_MS = 700`, `MAX_NAME = 20`, `MAX_WORD = 30`.
 
@@ -313,3 +314,103 @@ Game constants (`shared`): `PICK_SECONDS = 5`, `COUNTDOWN_SECONDS = 3`, `ANSWER_
 - **Real-word validation:** introduce a `WordValidator` interface (`validate(text, letter) → result`) in the engine from v1; today it only checks the letter. A dictionary can be plugged in later without touching the rest.
 - Scoring and scoreboard, N-round games, configurable timers, emoji reactions, sounds and vibration, history of best answers (needs a database), light analytics, custom domain and branding.
 - Horizontal scaling with Redis when a single machine is no longer enough.
+
+---
+
+## 14. Version 2 plan
+
+Status: **approved decisions, not implemented yet.** Where this section conflicts with the v1 rules above, this section wins for v2.
+
+### 14.1 Decisions
+
+| Topic             | Decision                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Join by code      | Room codes are **6 characters** (same alphabet). Players can join with the code or with the link. The code is shown in the room with a copy button                  |
+| Round limit       | The room creator picks **3, 5, 7 or 10 rounds** when creating the room. Old clients that send no limit keep v1 behaviour (unlimited, no score)                      |
+| Score             | Each round won is **1 point**. A time-up round counts toward the limit but gives no point                                                                           |
+| Tie               | **Sudden death:** extra rounds are played until one player is ahead after a round                                                                                   |
+| Scoreboard        | Score is shown after every round. The winner is announced in a large banner at the end of the match                                                                 |
+| Match end         | After the match, both players press **"Play again"** to start a new match with the same settings                                                                    |
+| Disconnection     | The round in progress is cancelled (v1 rule). If the player does not return within 30 s, **the match is cancelled**: nobody wins, and the room returns to the lobby |
+| Write time        | The creator picks the write time: **3, 4, 5 or 6 seconds**, integer steps only. Default 3 s                                                                         |
+| Fixed timings     | Pick (5 s) and the 3-2-1 countdown (3 s) do not change. Only the write window changes. Grace stays at 700 ms                                                        |
+| Modes             | **Normal** (v1 rules, both players get different letters) and **Basta** (both players get the same letter and a shared topic)                                       |
+| Basta letters     | Basta uses 21 letters: the 27-letter alphabet without **K, Q, W, X, Y, Ñ**                                                                                          |
+| Basta validation  | Only the first letter is checked, as in Normal mode. **The topic is shown but not enforced by the server** (decided by the players' honesty; see 14.7)              |
+| Basta wrong word  | A wrong word ends the round and gives the point to the opponent, as in Normal mode                                                                                  |
+| Basta vs computer | **Not available.** The computer cannot play Basta; the server rejects `vsBot` with `mode: 'basta'`                                                                  |
+| Basta picking     | No pick phase: the server draws the shared letter and the topic when the round starts. Countdown and write window follow the normal flow                            |
+
+### 14.2 Match rules
+
+- A **match** has a mode, a round limit (or unlimited for legacy clients), a write time, and a score per player.
+- Each round ends with a `RoundOutcome` (v1). The score is updated from the outcome:
+  - `VALID_WORD`: the winner gets +1.
+  - `INVALID_WORD`: the opponent of the player who wrote the word gets +1.
+  - `TIME_UP`: nobody gets a point.
+- After each round the server checks the match state:
+  1. If the rounds played are below the limit, the match continues (READY_CHECK, then the next round).
+  2. If the limit is reached and one score is higher, the match ends with that player as winner.
+  3. If the limit is reached and the scores are equal, the match enters **sudden death**. Each extra round that gives a point ends the match.
+- There is no separate end-of-match phase. The round that ends the match is shown in REVEAL/READY_CHECK with `match.finished = true` and `match.winner`. From there, "Play again" starts a new match with the same settings (scores reset, round 1).
+- The match is cancelled only when a player loses their seat (explicit leave, or the 30 s grace expires). A player who comes back in time keeps the score, and the interrupted round is replayed. The "match cancelled" notice is shown only if at least one round was finished.
+
+### 14.3 Protocol changes (`packages/shared`)
+
+- `room:create` payload: `{ name, vsBot?, mode?, rounds?, writeSeconds? }`.
+  - `mode`: `'normal' | 'basta'`, default `'normal'`.
+  - `rounds`: `3 | 5 | 7 | 10`, or omitted for legacy clients (unlimited, no score).
+  - `writeSeconds`: integer `3..6`, default `3`.
+  - Zod validates every field. Out-of-range values fail with `INVALID_PAYLOAD`.
+  - `vsBot: true` with `mode: 'basta'` fails with `INVALID_PAYLOAD`.
+- `room:join` accepts a 6-character code (case-insensitive). Unknown codes fail with `ROOM_NOT_FOUND`.
+- `RoomView` adds:
+  - `code: string` (shown in the room),
+  - `mode`, `writeMs`,
+  - `topic: string | null` (Basta only; `null` in Normal mode and outside the round),
+  - `match: { roundsLimit: number, roundsPlayed: number, scores: Record<publicId, number>, suddenDeath: boolean, finished: boolean, winner: publicId | null } | null` (`null` for rooms without a round limit),
+  - `matchCancelled: boolean` (shown in WAITING_PLAYERS until a new match starts).
+
+### 14.4 Server engine (`apps/server/src/game`)
+
+- `Timings.answerMs` becomes a room setting (3000–6000), not a global constant. Bot answers stay clamped to `answerMs - 100`.
+- `ROOM_CODE_LENGTH` changes from 8 to 6. Codes stay in the existing alphabet.
+- Basta round start: the server draws `letter` from the Basta alphabet and `topic` from the server-side list (see 14.8). No client input reaches the topic.
+- Match cancellation: when a player's seat is released during a match, `matchCancelled` is set, scores are cleared, and the room returns to `WAITING_PLAYERS`.
+- New unit tests cover scoring for each outcome, ties and sudden death, match end, cancellation, Basta letter set, topic selection, and the write-time clamp.
+
+### 14.5 Client (`apps/client`)
+
+- **Home:** an "Unirme con código" input (6 characters, invalid characters rejected) next to the create button. The create form has three controls: mode (Normal / Basta), rounds (3 / 5 / 7 / 10), and write time (3 to 6 s).
+- **Room:** shows the 6-character code with a copy button, next to the existing link.
+- **Round screens:** the timer ring uses `writeMs`. In Basta, a topic badge appears during the countdown and the answer phase.
+- **Reveal:** shows the scoreboard. When `match.finished`, it shows the final banner with the winner and a "Nueva partida" button.
+- All copy goes to `strings.ts` in Spanish.
+
+### 14.6 Compatibility and deploy
+
+- Cached PWA clients send the v1 payload (`{ name }` or `{ name, vsBot }`). The server treats them as Normal mode, unlimited rounds, 3-second write time, so they keep working during the rollout.
+- Rooms are in memory, so a deploy clears them. No migration is needed.
+
+### 14.7 Security
+
+- A 6-character code has about 7.3×10^8 combinations. Failed join attempts (unknown codes) are limited per IP: 10 per minute by default (`MAX_FAILED_JOINS_PER_MINUTE`). Over the limit, every join from that IP fails with `RATE_LIMITED` until the minute passes.
+- `rounds`, `writeSeconds` and `mode` are validated on the server. The client is never trusted for timing.
+- **Accepted risk for Basta:** the topic is shown but not enforced, so a player can write a word outside the topic and the server accepts it. This is a deliberate product decision (see 14.1). If it becomes a problem, the next step is a per-topic word list (option A in the planning notes).
+
+### 14.8 Basta topics (draft for review)
+
+These are the 100 topics. The server picks one at random per round. Names are Spanish UI copy.
+
+1 Animales · 2 Frutas · 3 Verduras · 4 Colores · 5 Países · 6 Ciudades · 7 Comidas · 8 Bebidas · 9 Profesiones · 10 Deportes · 11 Instrumentos musicales · 12 Partes del cuerpo · 13 Ropa · 14 Muebles · 15 Electrodomésticos · 16 Herramientas · 17 Flores · 18 Árboles · 19 Insectos · 20 Aves · 21 Peces · 22 Ríos · 23 Montañas · 24 Películas · 25 Series de televisión · 26 Canciones · 27 Cantantes · 28 Personajes de caricatura · 29 Superhéroes · 30 Videojuegos · 31 Juguetes · 32 Juegos de mesa · 33 Postres · 34 Panes y pasteles · 35 Especias · 36 Quesos · 37 Mariscos · 38 Dulces · 39 Platillos típicos · 40 Tiendas · 41 Medios de transporte · 42 Vehículos · 43 Partes de una casa · 44 Habitaciones de una casa · 45 Redes sociales · 46 Aplicaciones · 47 Marcas de autos · 48 Planetas · 49 Comida mexicana · 50 Metales · 51 Materias escolares · 52 Ciencias · 53 Elementos químicos · 54 Idiomas · 55 Monedas · 56 Festividades · 57 Meses y estaciones · 58 Números · 59 Figuras geométricas · 60 Emociones · 61 Adjetivos · 62 Verbos · 63 Sustantivos · 64 Animales domésticos · 65 Animales de granja · 66 Animales marinos · 67 Reptiles · 68 Dinosaurios · 69 Mitología · 70 Personajes de cuentos · 71 Libros · 72 Escritores · 73 Pintores · 74 Museos · 75 Edificios · 76 Monumentos · 77 Capitales · 78 Continentes · 79 Bailes · 80 Géneros musicales · 81 Juegos infantiles · 82 Juegos de cartas · 83 Pasatiempos · 84 Actividades al aire libre · 85 Playas · 86 Cosas de la playa · 87 Cosas de la cocina · 88 Utensilios de cocina · 89 Cosas de la oficina · 90 Cosas de la escuela · 91 Artículos de baño · 92 Cosas del invierno · 93 Cosas del verano · 94 Jardinería · 95 Partes de un auto · 96 Sonidos · 97 Nombres propios · 98 Medicamentos · 99 Cosas que tienen teclas · 100 Cosas que tienen ruedas
+
+### 14.9 Delivery order
+
+Each step is one PR to `main`, reviewed, and verified in production after merge. The PRs are not opened until you ask.
+
+1. **Join by code and 6-character codes** (item 1). Smallest change, and it is useful on its own.
+2. **Match: rounds, scoring, sudden death, scoreboard, MATCH_OVER** (item 2). Covers the legacy default.
+3. **Write time 3–6 s** (item 3). Adds the `writeSeconds` setting and the timer ring.
+4. **Basta mode** (item 4). Depends on steps 2 and 3. Uses the topic list in 14.8.
+
+Each step runs lint, typecheck, unit tests, the e2e suite, and the production e2e after deploy.

@@ -2,11 +2,12 @@
  * All user-facing UI copy (Spanish, Mexican-neutral). Components must read text
  * from here only, so a future i18n layer can swap this object per locale.
  */
-import type { CancelReason, ErrorCode, Letter } from '@qwg/shared';
+import type { CancelReason, ErrorCode, GameMode, Letter } from '@qwg/shared';
 
 export const strings = {
   appName: 'Quick Word Game',
-  tagline: 'Elige una letra para tu amigo. Tienes 3 segundos para escribir una palabra. ¡Ríanse!',
+  tagline:
+    'Elige una letra para tu amigo. Tienes unos segundos para escribir una palabra. ¡Ríanse!',
 
   name: {
     welcomeTitle: '¡Hola! ¿Cómo te llamas?',
@@ -34,7 +35,7 @@ export const strings = {
 
   home: {
     greeting: (name: string) => `¡Hola, ${name}!`,
-    pitch: 'Crea una sala y mándale el link a alguien para jugar, o reta a la compu.',
+    pitch: 'Crea una sala y comparte el link o el código para jugar, o reta a la compu.',
     createRoom: 'Crear sala',
     creating: 'Creando sala…',
     playBot: '🤖 Jugar contra la compu',
@@ -45,6 +46,43 @@ export const strings = {
     serverDown: 'No logramos conectar con el servidor. Revisa tu internet e inténtalo de nuevo.',
     retry: 'Reintentar',
     privacy: 'No guardamos las palabras: solo viven en memoria mientras juegan.',
+    joinCodeLabel: '¿Te pasaron un código? Únete aquí',
+    joinCodePlaceholder: 'Ej. K7M2QX',
+    joinCodeSubmit: 'Unirme',
+    joinCodeInvalid: 'El código tiene 6 letras y números. Revísalo.',
+  },
+
+  create: {
+    modeLabel: 'Modo de juego',
+    modes: { normal: 'Normal', basta: '¡Basta!' } satisfies Record<GameMode, string>,
+    modeHints: {
+      normal: 'Cada quien elige la letra del otro.',
+      basta: 'Los dos reciben la misma letra y un tema. Solo entre personas.',
+    } satisfies Record<GameMode, string>,
+    roundsLabel: 'Rondas',
+    writeLabel: 'Tiempo para escribir',
+    seconds: (n: number) => `${n} s`,
+  },
+
+  match: {
+    cancelled: 'La partida se canceló porque tu rival salió.',
+    summary: (mode: GameMode, rounds: number | null, seconds: number) =>
+      [
+        mode === 'basta' ? 'Modo ¡Basta!' : 'Modo Normal',
+        rounds === null ? null : `${rounds} rondas`,
+        `${seconds} s para escribir`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    roundOf: (round: number, total: number) => `Ronda ${round} de ${total}`,
+    suddenDeath: '⚡ ¡Muerte súbita! El siguiente punto gana.',
+    scoreboard: 'Marcador',
+    points: (n: number) => (n === 1 ? '1 punto' : `${n} puntos`),
+    youWonMatch: '🎉 ¡Ganaste la partida!',
+    opponentWonMatch: (name: string) => `🎉 ¡${name} ganó la partida!`,
+    finalScore: (you: number, other: number) => `Marcador final: ${you} a ${other}`,
+    newMatch: 'Nueva partida',
+    opponentReadyMatch: (name: string) => `¡${name} quiere la revancha!`,
   },
 
   connecting: {
@@ -56,13 +94,16 @@ export const strings = {
   waiting: {
     title: 'Sala lista',
     subtitle: 'Invita a alguien para empezar a jugar.',
+    codeLabel: 'Código de la sala',
+    copyCode: 'Copiar código',
+    codeCopied: '¡Código copiado!',
     linkLabel: 'Link de la sala',
     share: 'Compartir',
     copy: 'Copiar link',
     copied: '¡Link copiado!',
     copyFailed: 'No se pudo copiar. Copia el link a mano.',
     shareTitle: 'Quick Word Game',
-    shareText: (name: string) => `${name} te reta a Quick Word Game. ¿Aguantas 3 segundos?`,
+    shareText: (name: string) => `${name} te reta a Quick Word Game. ¿Qué tan rápido escribes?`,
     waitingFriend: 'Esperando a tu amigo…',
     leave: 'Salir',
   },
@@ -78,6 +119,8 @@ export const strings = {
 
   countdown: {
     yourLetter: 'Tu letra es',
+    bastaLetter: 'La letra es',
+    topicLabel: 'Tema',
     mysteryLabel: '¡Tu letra aparecerá aquí!',
     mysteryLetter: '?',
     mysteryAria: 'Tu letra se revela cuando acabe la cuenta regresiva',
@@ -121,6 +164,7 @@ export const strings = {
     chose: (chooser: string, letter: Letter, receiver: string) =>
       `${chooser} eligió ${letter} para ${receiver}`,
     randomLetter: (chooser: string) => `(${chooser} no eligió, así que fue al azar)`,
+    bastaMeta: (letter: Letter, topic: string) => `Letra ${letter} · Tema: ${topic}`,
     playAgain: 'Otra ronda',
     waitingFor: (name: string) => `Esperando a ${name}…`,
     opponentReady: (name: string) => `¡${name} quiere otra ronda!`,
