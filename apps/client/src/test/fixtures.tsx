@@ -25,6 +25,11 @@ export function makeView(overrides: Partial<RoomView> = {}): RoomView {
     reveal: null,
     outcome: null,
     ready: [],
+    mode: 'normal',
+    writeMs: 3000,
+    topic: null,
+    match: null,
+    matchCancelled: false,
     ...overrides,
   };
 }

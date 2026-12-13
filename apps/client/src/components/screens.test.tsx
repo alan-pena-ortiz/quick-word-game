@@ -391,7 +391,12 @@ describe('home', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('play-bot'));
     });
-    expect(game.createRoom).toHaveBeenCalledWith({ vsBot: true });
+    expect(game.createRoom).toHaveBeenCalledWith({
+      mode: 'normal',
+      rounds: 5,
+      writeSeconds: 3,
+      vsBot: true,
+    });
   });
 
   it('disables room creation while connecting', () => {

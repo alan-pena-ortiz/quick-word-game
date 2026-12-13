@@ -1,4 +1,4 @@
-import type { ErrorPayload, Letter, RoomView } from '@qwg/shared';
+import type { CreateRoomPayload, ErrorPayload, Letter, RoomView } from '@qwg/shared';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { syncClock } from '../lib/clock';
 import { setIdentityName, type Identity } from '../lib/identity';
@@ -7,6 +7,7 @@ import { strings } from '../strings';
 import {
   GameContext,
   type ConnectionStatus,
+  type CreateRoomOptions,
   type GameApi,
   type RoomProblem,
   type Toast,
@@ -154,7 +155,7 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
   }, [applyView]);
 
   const createRoom = useCallback(
-    (options: { vsBot?: boolean } = {}) =>
+    (options: CreateRoomOptions = {}) =>
       new Promise<string | null>((resolve) => {
         const socket = socketRef.current;
         if (!socket?.connected) {
@@ -162,9 +163,8 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
           return;
         }
         if (desiredRoomRef.current) socket.emit('room:leave', {});
-        const payload = options.vsBot
-          ? { name: nameRef.current, vsBot: true }
-          : { name: nameRef.current };
+        const payload: CreateRoomPayload = { name: nameRef.current, ...options };
+        if (!payload.vsBot) delete payload.vsBot;
         socket.emit('room:create', payload, (response) => {
           if (response.ok) {
             desiredRoomRef.current = response.data.code;

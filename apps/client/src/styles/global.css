@@ -102,7 +102,16 @@ input {
   padding: 24px 16px;
 }
 
+/* Outside rounds, screens grow with their content so the shell scrolls and the
+   footer space stays below the last button (e.g. a reveal with the scoreboard). */
+.app-shell:not(.app-shell--round) > .screen {
+  flex-shrink: 0;
+}
+
 .app-shell .screen--center {
+  /* Grow with the content instead of shrinking: when a screen is taller than
+     the viewport, the shell scrolls and nothing is clipped above the fold. */
+  flex: 1 0 auto;
   min-height: 0;
   padding: 16px 0;
 }

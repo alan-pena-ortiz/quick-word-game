@@ -2,7 +2,7 @@
  * All user-facing UI copy (Spanish, Mexican-neutral). Components must read text
  * from here only, so a future i18n layer can swap this object per locale.
  */
-import type { CancelReason, ErrorCode, Letter } from '@qwg/shared';
+import type { CancelReason, ErrorCode, GameMode, Letter } from '@qwg/shared';
 
 export const strings = {
   appName: 'Quick Word Game',
@@ -47,6 +47,39 @@ export const strings = {
     privacy: 'No guardamos las palabras: solo viven en memoria mientras juegan.',
   },
 
+  create: {
+    modeLabel: 'Modo de juego',
+    modes: { normal: 'Normal', basta: '¡Basta!' } satisfies Record<GameMode, string>,
+    modeHints: {
+      normal: 'Cada quien elige la letra del otro.',
+      basta: 'Los dos reciben la misma letra y un tema. Solo entre personas.',
+    } satisfies Record<GameMode, string>,
+    roundsLabel: 'Rondas',
+    writeLabel: 'Tiempo para escribir',
+    seconds: (n: number) => `${n} s`,
+  },
+
+  match: {
+    cancelled: 'La partida se canceló porque tu rival salió.',
+    summary: (mode: GameMode, rounds: number | null, seconds: number) =>
+      [
+        mode === 'basta' ? 'Modo ¡Basta!' : 'Modo Normal',
+        rounds === null ? null : `${rounds} rondas`,
+        `${seconds} s para escribir`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    roundOf: (round: number, total: number) => `Ronda ${round} de ${total}`,
+    suddenDeath: '⚡ ¡Muerte súbita! El siguiente punto gana.',
+    scoreboard: 'Marcador',
+    points: (n: number) => (n === 1 ? '1 punto' : `${n} puntos`),
+    youWonMatch: '🎉 ¡Ganaste la partida!',
+    opponentWonMatch: (name: string) => `🎉 ¡${name} ganó la partida!`,
+    finalScore: (you: number, other: number) => `Marcador final: ${you} a ${other}`,
+    newMatch: 'Nueva partida',
+    opponentReadyMatch: (name: string) => `¡${name} quiere la revancha!`,
+  },
+
   connecting: {
     title: 'Conectando…',
     slow: 'El servidor se está despertando. Puede tardar entre 30 y 60 segundos la primera vez.',
@@ -78,6 +111,8 @@ export const strings = {
 
   countdown: {
     yourLetter: 'Tu letra es',
+    bastaLetter: 'La letra es',
+    topicLabel: 'Tema',
     mysteryLabel: '¡Tu letra aparecerá aquí!',
     mysteryLetter: '?',
     mysteryAria: 'Tu letra se revela cuando acabe la cuenta regresiva',
@@ -121,6 +156,7 @@ export const strings = {
     chose: (chooser: string, letter: Letter, receiver: string) =>
       `${chooser} eligió ${letter} para ${receiver}`,
     randomLetter: (chooser: string) => `(${chooser} no eligió, así que fue al azar)`,
+    bastaMeta: (letter: Letter, topic: string) => `Letra ${letter} · Tema: ${topic}`,
     playAgain: 'Otra ronda',
     waitingFor: (name: string) => `Esperando a ${name}…`,
     opponentReady: (name: string) => `¡${name} quiere otra ronda!`,

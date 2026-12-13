@@ -1,6 +1,5 @@
 import {
   ALPHABET,
-  ANSWER_MS,
   COUNTDOWN_SECONDS,
   MAX_WORD,
   PICK_SECONDS,
@@ -187,6 +186,15 @@ export function RoundScreen({ view }: { view: RoomView }) {
     feedbackKind = valid ? 'answer-feedback--valid' : 'answer-feedback--invalid';
   }
 
+  const isBasta = view.mode === 'basta';
+  const topicBadge =
+    view.topic !== null ? (
+      <p className="topic-badge" data-testid="round-topic">
+        <span className="topic-badge__label">{strings.countdown.topicLabel}</span>
+        {view.topic}
+      </p>
+    ) : null;
+
   return (
     <section
       className={`round round--${phase.toLowerCase()}`}
@@ -218,10 +226,13 @@ export function RoundScreen({ view }: { view: RoomView }) {
       )}
       {phase === 'COUNTDOWN' && (
         <div className="round__panel countdown">
+          {topicBadge}
           {/* The letter stays a mystery until the countdown ends (by the synced clock). */}
           {started ? (
             <>
-              <p className="countdown__label">{strings.countdown.yourLetter}</p>
+              <p className="countdown__label">
+                {isBasta ? strings.countdown.bastaLetter : strings.countdown.yourLetter}
+              </p>
               <div className="big-letter big-letter--pop" data-testid="your-letter">
                 {yourLetter}
               </div>
@@ -247,8 +258,9 @@ export function RoundScreen({ view }: { view: RoomView }) {
       )}
       {phase === 'ANSWERING' && (
         <div className="round__panel answering">
+          {topicBadge}
           <CountdownRing
-            fraction={answering ? fractionLeft(answering.answerEndsAt, ANSWER_MS, now) : 0}
+            fraction={answering ? fractionLeft(answering.answerEndsAt, view.writeMs, now) : 0}
             seconds={answering ? secondsLeft(answering.answerEndsAt, now) : 0}
           />
           <div className="big-letter big-letter--pop" data-testid="your-letter">

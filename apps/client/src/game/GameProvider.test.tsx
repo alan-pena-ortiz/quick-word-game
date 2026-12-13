@@ -182,6 +182,13 @@ describe('App + GameProvider', () => {
       fireEvent.click(screen.getByTestId('create-room'));
     });
     expect(socket.eventsNamed('room:create')).toHaveLength(1);
+    // The room settings from the create form go to the server; vsBot only when asked.
+    expect(socket.eventsNamed('room:create')[0]?.payload).toEqual({
+      name: 'Alan',
+      mode: 'normal',
+      rounds: 5,
+      writeSeconds: 3,
+    });
     expect(socket.eventsNamed('room:leave')).toHaveLength(0);
     expect(screen.getByTestId('room-link').textContent).toContain('/s/newroom1');
 
