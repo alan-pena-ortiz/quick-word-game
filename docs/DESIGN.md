@@ -132,6 +132,13 @@ Rules:
 - Answers are **not sent to the opponent** until `REVEAL`.
 - If someone disconnects during `PICKING`, `COUNTDOWN` or `ANSWERING`, the round is cancelled and returns to `PICKING` on reconnect. In `REVEAL` or `READY_CHECK` nothing happens.
 
+### 4.3 Playing against the computer
+
+- "Play against the computer" on the home screen creates a room with `vsBot: true`. The server seats a computer player ("Compu 🤖") in the second seat, so the round starts at once without an invite link.
+- The computer player lives inside the room (`GameRoom.addBot`): it has no socket, is always connected, and its id (`bot:<uuid>`) can never match a handshake id, which must be a UUID.
+- Its moves are room timers that run only during a round: it picks a random letter after 0.8–2.5 s, answers 0.7–2.3 s after typing starts with a word from a per-letter list (`botWords.ts`), and presses "Play again" 1.2 s after the reveal. With no person acting, the room stops at `READY_CHECK`; it never plays rounds on its own.
+- It does not count as a person: the room is deleted when the person leaves, and it expires 30 min after the person disconnects. A room with the computer is full, so nobody else can join it.
+
 ---
 
 ## 5. Architecture
@@ -194,15 +201,15 @@ quick-word-game/
 
 **Client → Server**
 
-| Event              | Payload          | When                 |
-| ------------------ | ---------------- | -------------------- |
-| `room:create`      | `{ name }`       | "Create room" button |
-| `room:join`        | `{ code, name }` | Opening `/s/:code`   |
-| `player:rename`    | `{ name }`       | Editing the name     |
-| `round:pickLetter` | `{ letter }`     | `PICKING` phase      |
-| `round:answer`     | `{ text }`       | Enter or end of time |
-| `round:ready`      | `{}`             | "Play again"         |
-| `room:leave`       | `{}`             | Leaving              |
+| Event              | Payload            | When                                         |
+| ------------------ | ------------------ | -------------------------------------------- |
+| `room:create`      | `{ name, vsBot? }` | "Create room" or "Play against the computer" |
+| `room:join`        | `{ code, name }`   | Opening `/s/:code`                           |
+| `player:rename`    | `{ name }`         | Editing the name                             |
+| `round:pickLetter` | `{ letter }`       | `PICKING` phase                              |
+| `round:answer`     | `{ text }`         | Enter or end of time                         |
+| `round:ready`      | `{}`               | "Play again"                                 |
+| `room:leave`       | `{}`               | Leaving                                      |
 
 **Server → Client**
 

@@ -15,8 +15,8 @@ export function makeView(overrides: Partial<RoomView> = {}): RoomView {
     phase: 'WAITING_PLAYERS',
     round: 1,
     players: [
-      { playerId: ME, name: 'Alan', connected: true, reconnectDeadline: null },
-      { playerId: OPPONENT, name: 'Andrea', connected: true, reconnectDeadline: null },
+      { playerId: ME, name: 'Alan', bot: false, connected: true, reconnectDeadline: null },
+      { playerId: OPPONENT, name: 'Andrea', bot: false, connected: true, reconnectDeadline: null },
     ],
     phaseEndsAt: null,
     picking: null,

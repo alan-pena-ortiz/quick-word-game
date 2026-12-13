@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Server, Socket } from 'socket.io';
 import {
   ALPHABET,
+  BOT_NAME,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   isValidName,
@@ -91,7 +92,7 @@ const RoomCodeSchema = z
   .toLowerCase()
   .regex(new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`));
 
-const CreateSchema = z.object({ name: NameSchema });
+const CreateSchema = z.object({ name: NameSchema, vsBot: z.boolean().optional() });
 const JoinSchema = z.object({ code: RoomCodeSchema, name: NameSchema });
 const RenameSchema = z.object({ name: NameSchema });
 const PickSchema = z.object({ letter: z.enum(ALPHABET) });
@@ -253,15 +254,16 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
 
   /**
    * Removes the player from a room entirely (explicit leave or switching rooms).
-   * A room nobody holds a seat in is deleted at once: nobody can come back to it,
-   * so it should neither wait for the TTL nor count against its creator's room limit.
-   * Rooms emptied by disconnects are kept, so a dropped player can still return.
+   * A room no person holds a seat in is deleted at once (the computer player does
+   * not count): nobody can come back to it, so it should neither wait for the TTL
+   * nor count against its creator's room limit. Rooms emptied by disconnects are
+   * kept, so a dropped player can still return.
    */
   function leaveRoom(playerId: string, code: string): void {
     const room = store.get(code);
     forgetSeat(code, playerId);
     room?.leave(playerId);
-    if (room && room.playerCount === 0 && store.delete(code)) onRoomsDeleted([code]);
+    if (room && room.humanCount === 0 && store.delete(code)) onRoomsDeleted([code]);
   }
 
   function currentRoom(socket: GameSocket): GameRoom | undefined {
@@ -371,7 +373,7 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       socket.emit('room:state', previousRoom.viewFor(playerId));
     }
 
-    on('room:create', CreateSchema, ({ name }) => {
+    on('room:create', CreateSchema, ({ name, vsBot }) => {
       if (!isValidName(name)) {
         return { ok: false, error: errorPayload('INVALID_NAME', 'Name must be 2-20 characters') };
       }
@@ -396,8 +398,9 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       attach(socket, room);
       const result = room.join(playerId, name);
       if (!result.ok) return fromEngine(result) as AckResponse<RoomView>;
+      if (vsBot) room.addBot(BOT_NAME);
       socket.data.name = normalizeName(name);
-      logger.info('room created', { room: room.code });
+      logger.info('room created', { room: room.code, vsBot: vsBot === true });
       return joined(room);
     });
 

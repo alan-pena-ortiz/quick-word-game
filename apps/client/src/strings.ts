@@ -30,9 +30,11 @@ export const strings = {
 
   home: {
     greeting: (name: string) => `¡Hola, ${name}!`,
-    pitch: 'Crea una sala y mándale el link a alguien para jugar.',
+    pitch: 'Crea una sala y mándale el link a alguien para jugar, o reta a la compu.',
     createRoom: 'Crear sala',
     creating: 'Creando sala…',
+    playBot: '🤖 Jugar contra la compu',
+    startingBot: 'Despertando a la compu…',
     connecting: 'Conectando…',
     serverWaking:
       'El servidor se está despertando (a veces tarda hasta un minuto). ¡Ya casi! Ve pensando en palabras raras.',
@@ -104,6 +106,7 @@ export const strings = {
     waitingFor: (name: string) => `Esperando a ${name}…`,
     opponentReady: (name: string) => `¡${name} quiere otra ronda!`,
     bothValid: '¡Los dos la armaron! 🎉',
+    leave: 'Salir',
   },
 
   special: {

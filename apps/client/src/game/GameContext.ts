@@ -21,8 +21,11 @@ export interface GameApi {
   view: RoomView | null;
   roomProblem: RoomProblem | null;
   toasts: Toast[];
-  /** Creates a room and resolves with its code, or null on failure. */
-  createRoom: () => Promise<string | null>;
+  /**
+   * Creates a room and resolves with its code, or null on failure. With `vsBot`
+   * the computer player takes the other seat and the round starts at once.
+   */
+  createRoom: (options?: { vsBot?: boolean }) => Promise<string | null>;
   joinRoom: (code: string) => void;
   leaveRoom: () => void;
   pickLetter: (letter: Letter) => void;

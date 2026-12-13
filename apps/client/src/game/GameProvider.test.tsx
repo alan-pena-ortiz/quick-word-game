@@ -169,7 +169,9 @@ describe('App + GameProvider', () => {
     const view = makeView({
       code: 'newroom1',
       you: 'p1',
-      players: [{ playerId: 'p1', name: 'Alan', connected: true, reconnectDeadline: null }],
+      players: [
+        { playerId: 'p1', name: 'Alan', bot: false, connected: true, reconnectDeadline: null },
+      ],
     });
     socket.respond = (event) =>
       event === 'room:create' || event === 'room:join' ? { ok: true, data: view } : undefined;

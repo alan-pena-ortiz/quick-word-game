@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CancelReason, RoomView } from '@qwg/shared';
 import { FakeTime } from '../test-utils/fakeTime';
+import { BOT_WORDS } from './botWords';
 import { GameRoom } from './engine';
 import type { GameRoomOptions } from './engine';
 
@@ -76,7 +77,7 @@ describe('joining', () => {
     expect(v.phase).toBe('WAITING_PLAYERS');
     expect(v.round).toBe(0);
     expect(v.players).toEqual([
-      { playerId: pub(h, A), name: 'Alan', connected: true, reconnectDeadline: null },
+      { playerId: pub(h, A), name: 'Alan', bot: false, connected: true, reconnectDeadline: null },
     ]);
     expect(v.phaseEndsAt).toBeNull();
   });
@@ -432,6 +433,7 @@ describe('disconnection and reconnection', () => {
       expect(v.players[1]).toEqual({
         playerId: pub(h, B),
         name: 'Andrea',
+        bot: false,
         connected: false,
         reconnectDeadline: h.time.now() + 30_000,
       });
@@ -611,5 +613,101 @@ describe('full game loop', () => {
     }
     expect(h.room.currentPhase).toBe('PICKING');
     expect(h.room.currentRound).toBe(4);
+  });
+});
+
+describe('computer player', () => {
+  /** A alone against the computer. random() = 0 → the bot always picks 'A'. */
+  function setupBot(overrides: Partial<GameRoomOptions> = {}): Harness {
+    const h = setup(overrides);
+    expect(h.room.join(A, 'Alan').ok).toBe(true);
+    expect(h.room.addBot('Compu 🤖')).toEqual({ ok: true });
+    return h;
+  }
+
+  function botId(h: Harness): string {
+    const bot = view(h, A).players.find((p) => p.bot);
+    if (!bot) throw new Error('no bot seat');
+    return bot.playerId;
+  }
+
+  it('takes the second seat and starts the round at once', () => {
+    const h = setupBot();
+    const v = view(h, A);
+    expect(v.phase).toBe('PICKING');
+    expect(v.players.map((p) => [p.name, p.bot, p.connected])).toEqual([
+      ['Alan', false, true],
+      ['Compu 🤖', true, true],
+    ]);
+    expect(h.room.humanCount).toBe(1);
+    expect(h.room.hasBot).toBe(true);
+  });
+
+  it('cannot be added to a full room', () => {
+    const h = setupPicking();
+    expect(h.room.addBot('Compu 🤖')).toMatchObject({ ok: false, code: 'ROOM_FULL' });
+  });
+
+  it('picks a letter, answers with a matching word and asks for another round', () => {
+    const h = setupBot();
+    expect(view(h, A).picking?.opponentPicked).toBe(false);
+    h.time.advance(800); // botPickMs min with random() = 0
+    expect(view(h, A).picking?.opponentPicked).toBe(true);
+
+    h.room.pickLetter(A, 'Z');
+    expect(h.room.currentPhase).toBe('COUNTDOWN');
+    expect(view(h, A).yourLetter).toBe('A');
+
+    h.time.advance(3000);
+    expect(h.room.currentPhase).toBe('ANSWERING');
+    h.time.advance(700); // botAnswerMs min
+    expect(view(h, A).answering?.opponentAnswered).toBe(true);
+
+    h.room.submitAnswer(A, 'Abeja');
+    const reveal = view(h, A);
+    expect(reveal.phase).toBe('REVEAL');
+    const botAnswer = reveal.reveal?.find((a) => a.playerId === botId(h));
+    expect(botAnswer?.letter).toBe('Z');
+    expect(botAnswer?.valid).toBe(true);
+    expect(BOT_WORDS.Z).toContain(botAnswer?.text);
+
+    h.time.advance(1200); // botReadyMs
+    expect(h.room.currentPhase).toBe('READY_CHECK');
+    expect(view(h, A).ready).toEqual([botId(h)]);
+    h.room.ready(A);
+    expect(h.room.currentPhase).toBe('PICKING');
+    expect(h.room.currentRound).toBe(2);
+  });
+
+  it('plays on its own when the person does nothing, then waits for them', () => {
+    const h = setupBot();
+    h.time.advance(5000 + 3000 + 3700 + 1);
+    expect(h.room.currentPhase).toBe('REVEAL');
+    h.time.advance(60_000);
+    expect(h.room.currentPhase).toBe('READY_CHECK');
+    // Nothing else is scheduled: no rounds without the person.
+    expect(h.time.pendingTimers).toBe(0);
+  });
+
+  it('stops its moves when the person disconnects and resumes on reconnect', () => {
+    const h = setupBot();
+    h.room.disconnect(A);
+    expect(h.cancels).toEqual(['PLAYER_DISCONNECTED']);
+    expect(h.room.currentPhase).toBe('WAITING_PLAYERS');
+    // Only the seat release timer is left.
+    expect(h.time.pendingTimers).toBe(1);
+    expect(h.room.emptySince).toBe(h.time.now());
+
+    h.room.reconnect(A);
+    expect(h.room.currentPhase).toBe('PICKING');
+  });
+
+  it('does not keep the room alive: only people count as connected', () => {
+    const h = setupBot();
+    h.room.leave(A);
+    expect(h.room.humanCount).toBe(0);
+    expect(h.room.connectedCount).toBe(0);
+    expect(h.room.isExpired(h.time.now() + 30 * 60_000, 30 * 60_000)).toBe(true);
+    expect(h.time.pendingTimers).toBe(0);
   });
 });

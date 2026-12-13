@@ -154,7 +154,7 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
   }, [applyView]);
 
   const createRoom = useCallback(
-    () =>
+    (options: { vsBot?: boolean } = {}) =>
       new Promise<string | null>((resolve) => {
         const socket = socketRef.current;
         if (!socket?.connected) {
@@ -162,7 +162,10 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
           return;
         }
         if (desiredRoomRef.current) socket.emit('room:leave', {});
-        socket.emit('room:create', { name: nameRef.current }, (response) => {
+        const payload = options.vsBot
+          ? { name: nameRef.current, vsBot: true }
+          : { name: nameRef.current };
+        socket.emit('room:create', payload, (response) => {
           if (response.ok) {
             desiredRoomRef.current = response.data.code;
             setRoomProblem(null);
