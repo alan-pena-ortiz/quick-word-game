@@ -295,6 +295,56 @@ describe('Socket.IO', () => {
     expect((await other.emit('room:create', { name: 'Bea' })).ok).toBe(true);
   });
 
+  it('deletes a room as soon as its last player leaves it', async () => {
+    // maxRoomsPerIp is 3: re-creating rooms must not pile up abandoned ones.
+    const headers = { 'X-Forwarded-For': '192.0.2.60' };
+    const a = client(randomUUID(), 'Alan', { headers });
+    await connected(a.socket);
+    const codes: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+      expect(created.ok).toBe(true);
+      if (created.ok) codes.push(created.data.code);
+    }
+
+    // Every room but the last one was left by switching, so it is gone.
+    const b = client(randomUUID(), 'Bea');
+    await connected(b.socket);
+    for (const code of codes.slice(0, -1)) {
+      expect(await b.emit('room:join', { code, name: 'Bea' })).toMatchObject({
+        ok: false,
+        error: { code: 'ROOM_NOT_FOUND' },
+      });
+    }
+
+    // An explicit leave deletes it too.
+    const last = codes.at(-1) ?? '';
+    expect(await a.emit('room:leave', {})).toEqual({ ok: true, data: null });
+    expect(await b.emit('room:join', { code: last, name: 'Bea' })).toMatchObject({
+      ok: false,
+      error: { code: 'ROOM_NOT_FOUND' },
+    });
+  });
+
+  it('keeps a room while a disconnected player may still return', async () => {
+    const a = client(randomUUID(), 'Alan');
+    const b = client(randomUUID(), 'Bea');
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+    if (!created.ok) throw new Error('room:create failed');
+    const { code } = created.data;
+    expect((await b.emit('room:join', { code, name: 'Bea' })).ok).toBe(true);
+
+    // B drops (reload, lost signal); A leaves. B still holds a seat, so the room stays.
+    b.socket.disconnect();
+    await a.waitFor((v) => v.players.some((p) => !p.connected));
+    expect(await a.emit('room:leave', {})).toEqual({ ok: true, data: null });
+
+    const b2 = client(b.playerId, 'Bea');
+    await connected(b2.socket);
+    expect((await b2.emit('room:join', { code, name: 'Bea' })).ok).toBe(true);
+  });
+
   it('limits simultaneous connections per IP', async () => {
     const headers = { 'X-Forwarded-For': '192.0.2.50' };
     const sockets = Array.from({ length: 20 }, () => client(randomUUID(), 'Alan', { headers }));
