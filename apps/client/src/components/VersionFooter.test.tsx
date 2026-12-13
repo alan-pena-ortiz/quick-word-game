@@ -20,4 +20,11 @@ describe('version', () => {
     render(<VersionFooter />);
     expect(screen.getByTestId('app-version').textContent).toBe(versionLabel());
   });
+
+  it('renders the credit line, exactly as written', () => {
+    render(<VersionFooter />);
+    expect(screen.getByTestId('app-credit').textContent).toBe(
+      'Made with love (and Claude) by Alan for my beautiful girlfriend Andrea ❤️',
+    );
+  });
 });

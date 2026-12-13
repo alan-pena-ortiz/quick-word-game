@@ -24,6 +24,10 @@ export const strings = {
     editIcon: '✏️',
   },
 
+  footer: {
+    credit: 'Made with love (and Claude) by Alan for my beautiful girlfriend Andrea ❤️',
+  },
+
   version: {
     builtAt: (iso: string) => `Compilada el ${new Date(iso).toLocaleString('es')}`,
   },
