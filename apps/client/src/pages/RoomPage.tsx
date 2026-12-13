@@ -23,7 +23,7 @@ export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => 
         {view.phase === 'WAITING_PLAYERS' && <WaitingRoom view={view} onLeave={onLeave} />}
         {inRound && <RoundScreen key={view.round} view={view} />}
         {(view.phase === 'REVEAL' || view.phase === 'READY_CHECK') && (
-          <RevealScreen view={view} onReady={ready} />
+          <RevealScreen view={view} onReady={ready} onLeave={onLeave} />
         )}
       </main>
     </div>

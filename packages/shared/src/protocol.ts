@@ -11,6 +11,8 @@ export interface PlayerView {
   playerId: string;
   /** Display name, de-duplicated within the room (e.g. "Alan (2)"). */
   name: string;
+  /** True for the computer player of a "play against the computer" room. */
+  bot: boolean;
   connected: boolean;
   /** Epoch ms when a disconnected player's seat is released. */
   reconnectDeadline: number | null;
@@ -94,7 +96,8 @@ export interface HandshakeAuth {
 }
 
 export interface ClientToServerEvents {
-  'room:create': (payload: { name: string }, ack: Ack<RoomView>) => void;
+  /** `vsBot` seats the computer player as the opponent, so the round starts at once. */
+  'room:create': (payload: { name: string; vsBot?: boolean }, ack: Ack<RoomView>) => void;
   'room:join': (payload: { code: string; name: string }, ack: Ack<RoomView>) => void;
   'room:leave': (payload: Record<string, never>, ack?: Ack<null>) => void;
   'player:rename': (payload: { name: string }, ack?: Ack<null>) => void;

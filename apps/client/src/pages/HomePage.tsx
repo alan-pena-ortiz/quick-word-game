@@ -29,7 +29,7 @@ function ServerNotice({ connected, onRetry }: { connected: boolean; onRetry: () 
 export function HomePage() {
   const { identity, status, view, createRoom, leaveRoom } = useGame();
   const navigate = useNavigate();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<'room' | 'bot' | null>(null);
   const [healthAttempt, setHealthAttempt] = useState(0);
   const connected = status === 'connected';
   // Coming back home (e.g. browser Back) frees the seat in the previous room.
@@ -39,10 +39,10 @@ export function HomePage() {
     if (cameFromRoom) leaveRoom();
   }, [cameFromRoom, leaveRoom]);
 
-  const handleCreate = async () => {
-    setCreating(true);
-    const code = await createRoom();
-    setCreating(false);
+  const handleCreate = async (vsBot: boolean) => {
+    setCreating(vsBot ? 'bot' : 'room');
+    const code = await createRoom(vsBot ? { vsBot: true } : undefined);
+    setCreating(null);
     if (code) void navigate(`/s/${code}`);
   };
 
@@ -62,14 +62,23 @@ export function HomePage() {
           type="button"
           className="button button--primary button--big"
           data-testid="create-room"
-          disabled={!connected || creating}
-          onClick={() => void handleCreate()}
+          disabled={!connected || creating !== null}
+          onClick={() => void handleCreate(false)}
         >
           {!connected
             ? strings.home.connecting
-            : creating
+            : creating === 'room'
               ? strings.home.creating
               : strings.home.createRoom}
+        </button>
+        <button
+          type="button"
+          className="button button--secondary"
+          data-testid="play-bot"
+          disabled={!connected || creating !== null}
+          onClick={() => void handleCreate(true)}
+        >
+          {creating === 'bot' ? strings.home.startingBot : strings.home.playBot}
         </button>
         <ServerNotice
           key={healthAttempt}

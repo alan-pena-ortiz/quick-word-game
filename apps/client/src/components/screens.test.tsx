@@ -185,6 +185,14 @@ describe('reveal', () => {
       ],
     });
 
+  it('lets the player leave from the results', () => {
+    const view = reveal(true);
+    const onLeave = vi.fn();
+    renderWithGame(<PhaseScreen view={view} onLeave={onLeave} />, makeGame({ view }));
+    fireEvent.click(screen.getByTestId('reveal-leave'));
+    expect(onLeave).toHaveBeenCalled();
+  });
+
   it('renders both cards with validity and who chose what', () => {
     const { game } = renderPhase(reveal(true));
     const mine = screen.getByTestId(`reveal-card-${ME}`);
@@ -253,10 +261,19 @@ describe('home', () => {
     expect(game.createRoom).toHaveBeenCalled();
   });
 
+  it('starts a game against the computer', async () => {
+    const { game } = renderWithGame(<HomePage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('play-bot'));
+    });
+    expect(game.createRoom).toHaveBeenCalledWith({ vsBot: true });
+  });
+
   it('disables room creation while connecting', () => {
     renderWithGame(<HomePage />, makeGame({ status: 'connecting' }));
     const button = screen.getByTestId('create-room') as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.textContent).toBe(strings.home.connecting);
+    expect((screen.getByTestId('play-bot') as HTMLButtonElement).disabled).toBe(true);
   });
 });

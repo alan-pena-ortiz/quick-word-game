@@ -345,6 +345,37 @@ describe('Socket.IO', () => {
     expect((await b2.emit('room:join', { code, name: 'Bea' })).ok).toBe(true);
   });
 
+  it('plays a round against the computer and deletes the room on leave', async () => {
+    const a = client(randomUUID(), 'Alan');
+    const b = client(randomUUID(), 'Bea');
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan', vsBot: true });
+    if (!created.ok) throw new Error('room:create failed');
+    const { code } = created.data;
+    expect(created.data.phase).toBe('PICKING');
+    const bot = created.data.players.find((p) => p.bot);
+    expect(bot?.name).toBe('Compu 🤖');
+
+    // The room is full: nobody else can take the computer's seat.
+    expect(await b.emit('room:join', { code, name: 'Bea' })).toMatchObject({
+      ok: false,
+      error: { code: 'ROOM_FULL' },
+    });
+
+    expect(await a.emit('round:pickLetter', { letter: 'Q' })).toEqual({ ok: true, data: null });
+    await a.waitFor((v) => v.phase === 'ANSWERING');
+    expect(await a.emit('round:answer', { text: 'Ardilla' })).toEqual({ ok: true, data: null });
+    const reveal = await a.waitFor((v) => v.phase === 'REVEAL' || v.phase === 'READY_CHECK');
+    const botAnswer = reveal.reveal?.find((r) => r.playerId === bot?.playerId);
+    expect(botAnswer).toMatchObject({ letter: 'Q', valid: true });
+
+    expect(await a.emit('room:leave', {})).toEqual({ ok: true, data: null });
+    expect(await b.emit('room:join', { code, name: 'Bea' })).toMatchObject({
+      ok: false,
+      error: { code: 'ROOM_NOT_FOUND' },
+    });
+  });
+
   it('limits simultaneous connections per IP', async () => {
     const headers = { 'X-Forwarded-For': '192.0.2.50' };
     const sockets = Array.from({ length: 20 }, () => client(randomUUID(), 'Alan', { headers }));

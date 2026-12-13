@@ -50,7 +50,15 @@ function RevealCard({
   );
 }
 
-export function RevealScreen({ view, onReady }: { view: RoomView; onReady: () => void }) {
+export function RevealScreen({
+  view,
+  onReady,
+  onLeave,
+}: {
+  view: RoomView;
+  onReady: () => void;
+  onLeave: () => void;
+}) {
   const answers = [...(view.reveal ?? [])].sort((a, b) =>
     a.playerId === view.you ? -1 : b.playerId === view.you ? 1 : 0,
   );
@@ -81,6 +89,14 @@ export function RevealScreen({ view, onReady }: { view: RoomView; onReady: () =>
           {youReady && opponent && !opponentReady && strings.reveal.waitingFor(opponent.name)}
           {!youReady && opponentReady && opponent && strings.reveal.opponentReady(opponent.name)}
         </p>
+        <button
+          type="button"
+          className="button button--ghost"
+          data-testid="reveal-leave"
+          onClick={onLeave}
+        >
+          {strings.reveal.leave}
+        </button>
       </div>
     </section>
   );

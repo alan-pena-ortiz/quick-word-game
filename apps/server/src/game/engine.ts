@@ -22,6 +22,7 @@ import type {
   RoomView,
   WordValidator,
 } from '@qwg/shared';
+import { botWord } from './botWords';
 
 // ---------------------------------------------------------------------------
 // Injectable dependencies
@@ -57,6 +58,12 @@ export interface Timings {
   answerMs: number;
   answerGraceMs: number;
   reconnectGraceMs: number;
+  /** The computer player picks a letter after a random delay in this range. */
+  botPickMs: readonly [number, number];
+  /** The computer player answers after a random delay in this range (from answer start). */
+  botAnswerMs: readonly [number, number];
+  /** The computer player presses "Play again" this long after the reveal. */
+  botReadyMs: number;
 }
 
 export const DEFAULT_TIMINGS: Timings = {
@@ -65,6 +72,9 @@ export const DEFAULT_TIMINGS: Timings = {
   answerMs: ANSWER_MS,
   answerGraceMs: ANSWER_GRACE_MS,
   reconnectGraceMs: 30_000,
+  botPickMs: [800, 2500],
+  botAnswerMs: [700, 2300],
+  botReadyMs: 1200,
 };
 
 export interface GameRoomListener {
@@ -103,6 +113,8 @@ interface PlayerState {
   playerId: string;
   /** Random per-room id that identifies this seat in every client view. */
   publicId: string;
+  /** Computer player: always connected, driven by the room's own timers. */
+  bot: boolean;
   /** Normalized name as the player typed it. */
   baseName: string;
   /** Name shown to everyone, de-duplicated within the room. */
@@ -161,6 +173,8 @@ export class GameRoom {
   /** Epoch ms since which no player is connected (null while someone is connected). */
   private idleSince: number;
   private disposed = false;
+  /** Pending actions of the computer player in the current round. */
+  private botTimers = new Set<TimerHandle>();
 
   constructor(code: string, options: GameRoomOptions = {}) {
     this.code = code;
@@ -201,11 +215,21 @@ export class GameRoom {
     return this.players.length;
   }
 
-  get connectedCount(): number {
-    return this.players.filter((p) => p.connected).length;
+  /** Seats taken by people (the computer player does not count). */
+  get humanCount(): number {
+    return this.players.filter((p) => !p.bot).length;
   }
 
-  /** Epoch ms since which nobody is connected, or null if someone is. */
+  get hasBot(): boolean {
+    return this.players.some((p) => p.bot);
+  }
+
+  /** Connected people (the computer player does not count). */
+  get connectedCount(): number {
+    return this.players.filter((p) => p.connected && !p.bot).length;
+  }
+
+  /** Epoch ms since which no person is connected, or null if someone is. */
   get emptySince(): number | null {
     return this.connectedCount === 0 ? this.idleSince : null;
   }
@@ -248,6 +272,7 @@ export class GameRoom {
     const player: PlayerState = {
       playerId,
       publicId: randomUUID(),
+      bot: false,
       baseName: name,
       displayName: this.dedupName(name, playerId),
       connected: false,
@@ -256,6 +281,30 @@ export class GameRoom {
     };
     this.players.push(player);
     this.markConnected(player);
+    this.maybeStartRound();
+    this.emitChange();
+    return OK;
+  }
+
+  /**
+   * Seats the computer player. Its id cannot collide with a person's: handshake
+   * ids are UUIDs and this one is not. It is always connected and never sends
+   * events of its own; the room schedules its moves.
+   */
+  addBot(name: string): EngineResult {
+    if (this.disposed) return fail('ROOM_NOT_FOUND', 'Room no longer exists');
+    if (this.players.length >= MAX_PLAYERS) return fail('ROOM_FULL', 'Room is full');
+    const playerId = `bot:${randomUUID()}`;
+    this.players.push({
+      playerId,
+      publicId: randomUUID(),
+      bot: true,
+      baseName: name,
+      displayName: this.dedupName(name, playerId),
+      connected: true,
+      reconnectDeadline: null,
+      releaseTimer: null,
+    });
     this.maybeStartRound();
     this.emitChange();
     return OK;
@@ -385,6 +434,7 @@ export class GameRoom {
     const players: PlayerView[] = this.players.map((p) => ({
       playerId: p.publicId,
       name: p.displayName,
+      bot: p.bot,
       connected: p.connected,
       reconnectDeadline: p.connected ? null : p.reconnectDeadline,
     }));
@@ -422,6 +472,7 @@ export class GameRoom {
   dispose(): void {
     this.disposed = true;
     this.clearPhaseTimer();
+    this.clearBotTimers();
     for (const player of this.players) this.clearReleaseTimer(player);
   }
 
@@ -452,6 +503,10 @@ export class GameRoom {
       this.startCountdown();
       this.emitChange();
     });
+    for (const bot of this.bots()) {
+      const delay = Math.min(this.botDelay(this.timings.botPickMs), this.timings.pickMs - 200);
+      this.scheduleBot(delay, () => this.pickLetter(bot.playerId, randomLetter(this.random)));
+    }
   }
 
   private fillMissingPicks(): void {
@@ -485,6 +540,17 @@ export class GameRoom {
       this.startReveal();
       this.emitChange();
     }, delay);
+    for (const bot of this.bots()) {
+      const letter = this.letterFor(bot.playerId);
+      if (!letter) continue;
+      const answerDelay = Math.min(
+        this.botDelay(this.timings.botAnswerMs),
+        this.timings.answerMs - 100,
+      );
+      this.scheduleBot(answerDelay, () =>
+        this.submitAnswer(bot.playerId, botWord(letter, this.random)),
+      );
+    }
   }
 
   private startReveal(): void {
@@ -495,6 +561,10 @@ export class GameRoom {
       if (!this.answers.has(player.playerId)) {
         this.answers.set(player.playerId, { text: '', valid: false });
       }
+    }
+    this.clearBotTimers();
+    for (const bot of this.bots()) {
+      this.scheduleBot(this.timings.botReadyMs, () => this.ready(bot.playerId));
     }
   }
 
@@ -588,6 +658,7 @@ export class GameRoom {
 
   private resetRoundData(): void {
     this.clearPhaseTimer();
+    this.clearBotTimers();
     this.phaseEndsAt = null;
     this.picks.clear();
     this.answers.clear();
@@ -610,6 +681,31 @@ export class GameRoom {
       this.scheduler.clearTimeout(this.phaseTimer);
       this.phaseTimer = null;
     }
+  }
+
+  private bots(): PlayerState[] {
+    return this.players.filter((p) => p.bot);
+  }
+
+  /** Random delay in [min, max] for a computer player's move. */
+  private botDelay([min, max]: readonly [number, number]): number {
+    return Math.max(0, Math.round(min + this.random() * (max - min)));
+  }
+
+  private scheduleBot(delayMs: number, action: () => void): void {
+    const handle = this.scheduler.setTimeout(
+      () => {
+        this.botTimers.delete(handle);
+        if (!this.disposed) action();
+      },
+      Math.max(0, delayMs),
+    );
+    this.botTimers.add(handle);
+  }
+
+  private clearBotTimers(): void {
+    for (const handle of this.botTimers) this.scheduler.clearTimeout(handle);
+    this.botTimers.clear();
   }
 
   private clearReleaseTimer(player: PlayerState): void {
