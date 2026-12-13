@@ -1,8 +1,36 @@
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { execSync } from 'node:child_process';
 import { defineConfig } from 'vitest/config';
 
+/** Short commit of this build: Vercel provides it; locally and in CI we ask git. */
+function buildCommit(): string {
+  const fromEnv = process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.GITHUB_SHA;
+  if (fromEnv) return fromEnv.slice(0, 7);
+  try {
+    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim();
+  } catch {
+    return 'dev';
+  }
+}
+
+const builtAt = new Date();
+
+/** Calendar version from the build date (UTC), e.g. 2026.12.13: nobody has to bump it. */
+const calendarVersion = [
+  builtAt.getUTCFullYear(),
+  String(builtAt.getUTCMonth() + 1).padStart(2, '0'),
+  String(builtAt.getUTCDate()).padStart(2, '0'),
+].join('.');
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(calendarVersion),
+    __APP_COMMIT__: JSON.stringify(buildCommit()),
+    __APP_BUILT_AT__: JSON.stringify(builtAt.toISOString()),
+  },
   plugins: [
     react(),
     VitePWA({

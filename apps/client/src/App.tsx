@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Route, Routes, useMatch } from 'react-router';
 import { NameForm } from './components/NameForm';
 import { Toasts } from './components/Toasts';
+import { VersionFooter } from './components/VersionFooter';
 import { GameProvider } from './game/GameProvider';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { loadIdentity, setIdentityName, type Identity } from './lib/identity';
@@ -35,7 +36,14 @@ export function App() {
   useVisualViewport();
   const [identity, setIdentity] = useState<Identity | null>(loadIdentity);
 
-  if (!identity) return <Welcome onDone={setIdentity} />;
+  if (!identity) {
+    return (
+      <>
+        <Welcome onDone={setIdentity} />
+        <VersionFooter />
+      </>
+    );
+  }
 
   return (
     <GameProvider identity={identity} onIdentityChange={setIdentity}>
@@ -45,6 +53,7 @@ export function App() {
         <Route path="*" element={<HomePage />} />
       </Routes>
       <Toasts />
+      <VersionFooter />
     </GameProvider>
   );
 }
