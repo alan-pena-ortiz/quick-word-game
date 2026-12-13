@@ -21,7 +21,10 @@ export interface PlayerView {
 export interface AnswerView {
   /** Public per-room id (see PlayerView.playerId). */
   playerId: string;
+  /** False when this player did not send a word (the round ended first). */
+  answered: boolean;
   text: string;
+  /** Whether the word starts with the right letter. Always false when not answered. */
   valid: boolean;
   /** Letter this player had to answer with. */
   letter: Letter;
@@ -29,6 +32,27 @@ export interface AnswerView {
   chosenBy: string;
   /** True when the letter was assigned randomly because the opponent did not pick. */
   randomLetter: boolean;
+}
+
+/** Why a round ended. */
+export type RoundEndReason =
+  /** A player sent a word with the right letter first: they win. */
+  | 'VALID_WORD'
+  /** A player sent a word with the wrong letter first: their opponent wins. */
+  | 'INVALID_WORD'
+  /** Nobody sent a word in time: nobody wins. */
+  | 'TIME_UP';
+
+/**
+ * Result of a round. The first word sent ends the round for both players.
+ * Ids are public per-room ids (see PlayerView.playerId).
+ */
+export interface RoundOutcome {
+  reason: RoundEndReason;
+  /** Player whose word ended the round; null when time ran out. */
+  endedBy: string | null;
+  /** Round winner; null when time ran out. */
+  winner: string | null;
 }
 
 /**
@@ -62,6 +86,8 @@ export interface RoomView {
   } | null;
   /** Available in REVEAL and READY_CHECK. */
   reveal: AnswerView[] | null;
+  /** Who won the round and why. Available in REVEAL and READY_CHECK. */
+  outcome: RoundOutcome | null;
   /** Player ids who pressed "Play again". */
   ready: string[];
 }

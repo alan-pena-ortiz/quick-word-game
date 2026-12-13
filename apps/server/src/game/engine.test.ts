@@ -192,11 +192,11 @@ describe('PICKING', () => {
     h.time.advance(5000);
     h.time.advance(3000);
     h.room.submitAnswer(A, 'Árbol');
-    h.room.submitAnswer(B, 'Mesa');
     const reveal = view(h, A).reveal ?? [];
     expect(reveal).toEqual([
       {
         playerId: pub(h, A),
+        answered: true,
         text: 'Árbol',
         valid: true,
         letter: 'A',
@@ -205,8 +205,9 @@ describe('PICKING', () => {
       },
       {
         playerId: pub(h, B),
-        text: 'Mesa',
-        valid: true,
+        answered: false,
+        text: '',
+        valid: false,
         letter: 'M',
         chosenBy: pub(h, A),
         randomLetter: false,
@@ -224,6 +225,7 @@ describe('COUNTDOWN and ANSWERING', () => {
     expect(v.phaseEndsAt).toBe(start + 3000);
     expect(v.yourLetter).toBe('K');
     expect(v.picking).toBeNull();
+    expect(v.outcome).toBeNull();
     expect(v.answering).toEqual({
       answerStartsAt: start + 3000,
       answerEndsAt: start + 6000,
@@ -235,48 +237,65 @@ describe('COUNTDOWN and ANSWERING', () => {
     h.time.advance(1);
     expect(h.room.currentPhase).toBe('ANSWERING');
     expect(view(h, A).phaseEndsAt).toBe(start + 6000);
+    expect(view(h, A).outcome).toBeNull();
   });
 
-  it('rejects answers during COUNTDOWN', () => {
+  it('rejects words during COUNTDOWN and the round goes on', () => {
     const h = setupCountdown();
     expect(h.room.submitAnswer(A, 'Koala')).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
-  });
-
-  it('closes early when both answered', () => {
-    const h = setupAnswering();
-    h.time.advance(800);
-    h.room.submitAnswer(A, 'Koala');
+    expect(h.room.currentPhase).toBe('COUNTDOWN');
+    h.time.advance(3000);
     expect(h.room.currentPhase).toBe('ANSWERING');
-    expect(view(h, A).answering).toMatchObject({ youAnswered: true, opponentAnswered: false });
-    expect(view(h, B).answering).toMatchObject({ youAnswered: false, opponentAnswered: true });
-    h.room.submitAnswer(B, 'Mesa');
-    expect(h.room.currentPhase).toBe('REVEAL');
-    expect(h.time.pendingTimers).toBe(0);
+    // The rejected word was not kept.
+    h.time.advance(3701);
+    expect(view(h, A).outcome?.reason).toBe('TIME_UP');
   });
 
-  it('accepts an answer at exactly 3700 ms (3000 + 700 grace)', () => {
+  it('rejects words during PICKING and from people outside the room', () => {
+    const h = setupPicking();
+    expect(h.room.submitAnswer(A, 'Koala')).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
+    const a = setupAnswering();
+    expect(a.room.submitAnswer(C, 'Koala')).toMatchObject({ ok: false, code: 'NOT_IN_ROOM' });
+    expect(a.room.currentPhase).toBe('ANSWERING');
+  });
+
+  it('rejects an empty or blank word without ending the round', () => {
+    const h = setupAnswering();
+    for (const blank of ['', '   ', '\u200B\u200B', '\n\t']) {
+      expect(h.room.submitAnswer(A, blank)).toMatchObject({ ok: false, code: 'INVALID_PAYLOAD' });
+    }
+    expect(h.room.currentPhase).toBe('ANSWERING');
+    expect(view(h, B).answering?.opponentAnswered).toBe(false);
+    // A can still send a real word afterwards and win.
+    expect(h.room.submitAnswer(A, 'Koala')).toEqual({ ok: true });
+    expect(view(h, A).outcome?.winner).toBe(pub(h, A));
+  });
+
+  it('accepts a word at exactly 3700 ms (3000 + 700 grace)', () => {
     const h = setupAnswering();
     h.time.advance(3700);
     expect(h.room.currentPhase).toBe('ANSWERING');
     expect(h.room.submitAnswer(A, 'Koala')).toEqual({ ok: true });
-    h.time.advance(1);
     expect(h.room.currentPhase).toBe('REVEAL');
-    const reveal = view(h, A).reveal ?? [];
-    expect(reveal.find((r) => r.playerId === pub(h, A))).toMatchObject({
-      text: 'Koala',
-      valid: true,
+    expect(view(h, A).outcome).toEqual({
+      reason: 'VALID_WORD',
+      endedBy: pub(h, A),
+      winner: pub(h, A),
     });
-    expect(reveal.find((r) => r.playerId === pub(h, B))).toMatchObject({ text: '', valid: false });
   });
 
-  it('rejects an answer at 3701 ms and closes the round', () => {
+  it('ends with nobody winning at 3701 ms and rejects later words', () => {
     const h = setupAnswering();
     h.time.advance(3701);
     expect(h.room.currentPhase).toBe('REVEAL');
-    expect(h.room.submitAnswer(A, 'Koala')).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
+    expect(view(h, A).outcome).toEqual({ reason: 'TIME_UP', endedBy: null, winner: null });
+    // After the reveal a late word is ignored: it cannot change the result.
+    expect(h.room.submitAnswer(A, 'Koala')).toEqual({ ok: true });
+    expect(view(h, A).outcome).toEqual({ reason: 'TIME_UP', endedBy: null, winner: null });
+    expect(view(h, A).reveal?.every((r) => !r.answered && r.text === '')).toBe(true);
   });
 
-  it('rejects late answers by timestamp even if the close timer is late', () => {
+  it('rejects late words by timestamp even if the close timer is late', () => {
     const time = new FakeTime();
     // A scheduler that never fires, simulating an overloaded event loop.
     const lazyScheduler = { setTimeout: () => 0, clearTimeout: () => {} };
@@ -290,53 +309,21 @@ describe('COUNTDOWN and ANSWERING', () => {
     time.advance(3000 + 3701);
     expect(h.room.submitAnswer(A, 'Koala')).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
     expect(h.room.currentPhase).toBe('REVEAL');
+    // The late word does not win: time ran out first.
+    expect(view(h, A).outcome).toEqual({ reason: 'TIME_UP', endedBy: null, winner: null });
+    expect(view(h, B).reveal?.find((r) => r.playerId === pub(h, A))?.answered).toBe(false);
   });
 
-  it('keeps only the first answer', () => {
-    const h = setupAnswering();
-    expect(h.room.submitAnswer(A, 'Koala')).toEqual({ ok: true });
-    expect(h.room.submitAnswer(A, 'Kiwi')).toEqual({ ok: true });
-    h.room.submitAnswer(B, 'Mesa');
-    const reveal = view(h, A).reveal ?? [];
-    expect(reveal.find((r) => r.playerId === pub(h, A))?.text).toBe('Koala');
-  });
-
-  it('shows invalid and empty answers in the reveal', () => {
-    const h = setupAnswering();
-    h.room.submitAnswer(A, 'Mesa'); // A had K
-    h.room.submitAnswer(B, '   '); // empty
-    const reveal = view(h, B).reveal ?? [];
-    expect(reveal).toEqual([
-      {
-        playerId: pub(h, A),
-        text: 'Mesa',
-        valid: false,
-        letter: 'K',
-        chosenBy: pub(h, B),
-        randomLetter: false,
-      },
-      {
-        playerId: pub(h, B),
-        text: '',
-        valid: false,
-        letter: 'M',
-        chosenBy: pub(h, A),
-        randomLetter: false,
-      },
-    ]);
-  });
-
-  it('normalizes answers (trim, control chars, max 30 chars)', () => {
+  it('normalizes the word before judging it (trim, control chars, max 30 chars)', () => {
     const h = setupAnswering();
     h.room.submitAnswer(A, `  \u200Bk${'a'.repeat(50)}  `);
-    h.room.submitAnswer(B, 'muy   lento');
-    const reveal = view(h, A).reveal ?? [];
-    expect(reveal[0]?.text).toBe(`k${'a'.repeat(29)}`);
-    expect(reveal[0]?.valid).toBe(true);
-    expect(reveal[1]?.text).toBe('muy lento');
+    const mine = view(h, A).reveal?.find((r) => r.playerId === pub(h, A));
+    expect(mine?.text).toBe(`k${'a'.repeat(29)}`);
+    expect(mine?.valid).toBe(true);
+    expect(view(h, A).outcome?.winner).toBe(pub(h, A));
   });
 
-  it('uses the injected WordValidator', () => {
+  it('judges with the injected WordValidator', () => {
     const validate = vi.fn(() => false);
     const h = setupPicking({ validator: { validate } });
     h.room.pickLetter(A, 'M');
@@ -344,8 +331,185 @@ describe('COUNTDOWN and ANSWERING', () => {
     h.time.advance(3000);
     h.room.submitAnswer(A, 'Koala');
     expect(validate).toHaveBeenCalledWith('Koala', 'K');
-    h.room.submitAnswer(B, 'Mesa');
-    expect(view(h, A).reveal?.every((r) => !r.valid)).toBe(true);
+    expect(validate).toHaveBeenCalledTimes(1);
+    // The validator said no, so the opponent wins.
+    expect(view(h, A).outcome).toEqual({
+      reason: 'INVALID_WORD',
+      endedBy: pub(h, A),
+      winner: pub(h, B),
+    });
+  });
+});
+
+describe('the first word ends the round', () => {
+  // In setupAnswering, A must answer with K (picked by B) and B with M (picked by A).
+  type Case = {
+    title: string;
+    sender: string;
+    word: string;
+    reason: 'VALID_WORD' | 'INVALID_WORD';
+    winner: string;
+  };
+  const cases: Case[] = [
+    { title: 'A, right letter', sender: A, word: 'Koala', reason: 'VALID_WORD', winner: A },
+    { title: 'A, wrong letter', sender: A, word: 'Mesa', reason: 'INVALID_WORD', winner: B },
+    { title: 'B, right letter', sender: B, word: 'Mango', reason: 'VALID_WORD', winner: B },
+    { title: 'B, wrong letter', sender: B, word: 'Kiwi', reason: 'INVALID_WORD', winner: A },
+  ];
+
+  it.each(cases)('$title: ends at once and decides the winner', (c) => {
+    const h = setupAnswering();
+    h.time.advance(1200);
+    const changesBefore = h.changes;
+    expect(h.room.submitAnswer(c.sender, c.word)).toEqual({ ok: true });
+
+    // Ends immediately, with one notification, and no timers left running.
+    expect(h.room.currentPhase).toBe('REVEAL');
+    expect(h.changes).toBe(changesBefore + 1);
+    expect(h.time.pendingTimers).toBe(0);
+
+    const expected = {
+      reason: c.reason,
+      endedBy: pub(h, c.sender),
+      winner: pub(h, c.winner),
+    };
+    // Both players see the same result.
+    for (const player of [A, B]) {
+      const v = view(h, player);
+      expect(v.phase).toBe('REVEAL');
+      expect(v.phaseEndsAt).toBeNull();
+      expect(v.answering).toBeNull();
+      expect(v.outcome).toEqual(expected);
+    }
+
+    const other = c.sender === A ? B : A;
+    const reveal = view(h, A).reveal ?? [];
+    expect(reveal.find((r) => r.playerId === pub(h, c.sender))).toMatchObject({
+      answered: true,
+      text: c.word,
+      valid: c.reason === 'VALID_WORD',
+    });
+    // The other player did not get to send anything.
+    expect(reveal.find((r) => r.playerId === pub(h, other))).toMatchObject({
+      answered: false,
+      text: '',
+      valid: false,
+    });
+  });
+
+  it.each(cases)('$title: a later word from either player changes nothing', (c) => {
+    const h = setupAnswering();
+    h.room.submitAnswer(c.sender, c.word);
+    const before = JSON.stringify([view(h, A), view(h, B)]);
+    const changesBefore = h.changes;
+    const other = c.sender === A ? B : A;
+    // The slower player's word arrives a moment later; the sender retries too.
+    expect(h.room.submitAnswer(other, 'Kiwi')).toEqual({ ok: true });
+    expect(h.room.submitAnswer(other, 'Mango')).toEqual({ ok: true });
+    expect(h.room.submitAnswer(c.sender, 'Otra')).toEqual({ ok: true });
+    expect(JSON.stringify([view(h, A), view(h, B)])).toBe(before);
+    expect(h.changes).toBe(changesBefore);
+  });
+
+  it('a word sent in READY_CHECK changes nothing either', () => {
+    const h = setupAnswering();
+    h.room.submitAnswer(A, 'Koala');
+    h.room.ready(B);
+    expect(h.room.currentPhase).toBe('READY_CHECK');
+    expect(h.room.submitAnswer(B, 'Mango')).toEqual({ ok: true });
+    expect(view(h, A).outcome?.winner).toBe(pub(h, A));
+  });
+
+  it('nobody sends a word: the round ends when time is up with no winner', () => {
+    const h = setupAnswering();
+    h.time.advance(3700);
+    expect(h.room.currentPhase).toBe('ANSWERING');
+    h.time.advance(1);
+    expect(h.room.currentPhase).toBe('REVEAL');
+    for (const player of [A, B]) {
+      expect(view(h, player).outcome).toEqual({
+        reason: 'TIME_UP',
+        endedBy: null,
+        winner: null,
+      });
+      expect(view(h, player).reveal?.map((r) => r.answered)).toEqual([false, false]);
+    }
+  });
+
+  it('accepts accents and case for the first letter (Árbol for A, ñandú for Ñ)', () => {
+    const h = setupPicking();
+    h.room.pickLetter(A, 'Ñ'); // B answers with Ñ
+    h.room.pickLetter(B, 'A'); // A answers with A
+    h.time.advance(3000);
+    h.room.submitAnswer(B, '  ñandú');
+    expect(view(h, A).outcome).toEqual({
+      reason: 'VALID_WORD',
+      endedBy: pub(h, B),
+      winner: pub(h, B),
+    });
+
+    h.room.ready(A);
+    h.room.ready(B);
+    h.room.pickLetter(A, 'Ñ');
+    h.room.pickLetter(B, 'A');
+    h.time.advance(3000);
+    h.room.submitAnswer(A, 'árbol');
+    expect(view(h, B).outcome?.winner).toBe(pub(h, A));
+  });
+
+  it('N is not Ñ: a word with N for Ñ loses', () => {
+    const h = setupPicking();
+    h.room.pickLetter(A, 'Ñ');
+    h.room.pickLetter(B, 'K');
+    h.time.advance(3000);
+    h.room.submitAnswer(B, 'Nube');
+    expect(view(h, A).outcome).toEqual({
+      reason: 'INVALID_WORD',
+      endedBy: pub(h, B),
+      winner: pub(h, A),
+    });
+  });
+
+  it('works with random letters (nobody picked)', () => {
+    const h = setupPicking(); // random() = 0 → both letters are 'A'
+    h.time.advance(5000 + 3000);
+    expect(view(h, A).yourLetter).toBe('A');
+    h.room.submitAnswer(B, 'Zapato');
+    expect(view(h, A).outcome).toEqual({
+      reason: 'INVALID_WORD',
+      endedBy: pub(h, B),
+      winner: pub(h, A),
+    });
+    expect(view(h, A).reveal?.every((r) => r.randomLetter)).toBe(true);
+  });
+
+  it('the result is cleared when the next round starts', () => {
+    const h = setupAnswering();
+    h.room.submitAnswer(A, 'Koala');
+    h.room.ready(A);
+    expect(view(h, B).outcome?.winner).toBe(pub(h, A));
+    h.room.ready(B);
+    const v = view(h, A);
+    expect(v.phase).toBe('PICKING');
+    expect(v.outcome).toBeNull();
+    expect(v.reveal).toBeNull();
+    // The next round can have a different winner.
+    h.room.pickLetter(A, 'M');
+    h.room.pickLetter(B, 'K');
+    h.time.advance(3000);
+    h.room.submitAnswer(B, 'Mango');
+    expect(view(h, A).outcome?.winner).toBe(pub(h, B));
+  });
+
+  it('a disconnect during ANSWERING cancels the round without a winner', () => {
+    const h = setupAnswering();
+    h.room.disconnect(B);
+    expect(h.cancels).toEqual(['PLAYER_DISCONNECTED']);
+    expect(view(h, A).outcome).toBeNull();
+    expect(h.room.submitAnswer(A, 'Koala')).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
+    h.room.join(B, 'Andrea');
+    expect(h.room.currentPhase).toBe('PICKING');
+    expect(view(h, A).outcome).toBeNull();
   });
 });
 
@@ -354,7 +518,6 @@ describe('REVEAL and READY_CHECK', () => {
   beforeEach(() => {
     h = setupAnswering();
     h.room.submitAnswer(A, 'Koala');
-    h.room.submitAnswer(B, 'Mesa');
   });
 
   it('REVEAL has no deadline and exposes both answers', () => {
@@ -419,7 +582,6 @@ describe('disconnection and reconnection', () => {
           : phase === 'COUNTDOWN'
             ? setupCountdown()
             : setupAnswering();
-      if (phase === 'ANSWERING') h.room.submitAnswer(A, 'Koala');
       expect(h.room.currentPhase).toBe(phase);
 
       h.room.disconnect(B);
@@ -570,15 +732,30 @@ describe('views never leak secrets', () => {
     expect(JSON.stringify(va)).not.toContain('"Q"');
   });
 
-  it('hides the opponent answer until REVEAL', () => {
+  it('shows no result before REVEAL', () => {
     const h = setupAnswering();
-    h.room.submitAnswer(A, 'Kryptonita');
-    const vb = view(h, B);
-    expect(vb.answering?.opponentAnswered).toBe(true);
-    expect(vb.reveal).toBeNull();
-    expect(JSON.stringify(vb)).not.toContain('Kryptonita');
-    // Your own answer is not echoed back either before the reveal.
-    expect(JSON.stringify(view(h, A))).not.toContain('Kryptonita');
+    for (const player of [A, B]) {
+      expect(view(h, player).outcome).toBeNull();
+      expect(view(h, player).reveal).toBeNull();
+    }
+  });
+
+  it('the result uses public ids, never the secret ones', () => {
+    for (const [sender, word] of [
+      [A, 'Koala'],
+      [A, 'Mesa'],
+    ] as const) {
+      const h = setupAnswering();
+      h.room.submitAnswer(sender, word);
+      for (const player of [A, B]) {
+        const json = JSON.stringify(view(h, player));
+        expect(json).not.toContain(A);
+        expect(json).not.toContain(B);
+      }
+      const { outcome } = view(h, B);
+      expect([pub(h, A), pub(h, B)]).toContain(outcome?.winner);
+      expect(outcome?.endedBy).toBe(pub(h, A));
+    }
   });
 
   it('every view is addressed to its player', () => {
@@ -648,7 +825,17 @@ describe('computer player', () => {
     expect(h.room.addBot('Compu 🤖')).toMatchObject({ ok: false, code: 'ROOM_FULL' });
   });
 
-  it('picks a letter, answers with a matching word and asks for another round', () => {
+  /** Bot room in ANSWERING: the person must answer with 'A' (bot pick), the bot with 'Z'. */
+  function setupBotAnswering(): Harness {
+    const h = setupBot();
+    h.time.advance(800); // botPickMs min with random() = 0
+    h.room.pickLetter(A, 'Z');
+    h.time.advance(3000);
+    expect(h.room.currentPhase).toBe('ANSWERING');
+    return h;
+  }
+
+  it('picks a letter, answers with a right word and wins if the person is slower', () => {
     const h = setupBot();
     expect(view(h, A).picking?.opponentPicked).toBe(false);
     h.time.advance(800); // botPickMs min with random() = 0
@@ -660,16 +847,20 @@ describe('computer player', () => {
 
     h.time.advance(3000);
     expect(h.room.currentPhase).toBe('ANSWERING');
-    h.time.advance(700); // botAnswerMs min
-    expect(view(h, A).answering?.opponentAnswered).toBe(true);
-
-    h.room.submitAnswer(A, 'Abeja');
+    h.time.advance(1499);
+    expect(h.room.currentPhase).toBe('ANSWERING');
+    h.time.advance(1); // botAnswerMs min
     const reveal = view(h, A);
     expect(reveal.phase).toBe('REVEAL');
+    expect(reveal.outcome).toEqual({ reason: 'VALID_WORD', endedBy: botId(h), winner: botId(h) });
     const botAnswer = reveal.reveal?.find((a) => a.playerId === botId(h));
     expect(botAnswer?.letter).toBe('Z');
     expect(botAnswer?.valid).toBe(true);
     expect(BOT_WORDS.Z).toContain(botAnswer?.text);
+
+    // Too late: the person's word changes nothing.
+    expect(h.room.submitAnswer(A, 'Abeja')).toEqual({ ok: true });
+    expect(view(h, A).outcome?.winner).toBe(botId(h));
 
     h.time.advance(1200); // botReadyMs
     expect(h.room.currentPhase).toBe('READY_CHECK');
@@ -679,14 +870,55 @@ describe('computer player', () => {
     expect(h.room.currentRound).toBe(2);
   });
 
+  it('loses to a faster right word, and never answers after the round ended', () => {
+    const h = setupBotAnswering();
+    h.time.advance(900);
+    h.room.submitAnswer(A, 'Abeja');
+    expect(view(h, A).outcome).toEqual({
+      reason: 'VALID_WORD',
+      endedBy: pub(h, A),
+      winner: pub(h, A),
+    });
+    // Only the bot's "play again" is pending; its answer was cancelled.
+    expect(h.time.pendingTimers).toBe(1);
+    h.time.advance(5000);
+    const botCard = view(h, A).reveal?.find((a) => a.playerId === botId(h));
+    expect(botCard).toMatchObject({ answered: false, text: '' });
+    expect(view(h, A).outcome?.winner).toBe(pub(h, A));
+  });
+
+  it('wins when the person sends a wrong word first', () => {
+    const h = setupBotAnswering();
+    h.room.submitAnswer(A, 'Zorro'); // the person had to use A
+    expect(view(h, A).outcome).toEqual({
+      reason: 'INVALID_WORD',
+      endedBy: pub(h, A),
+      winner: botId(h),
+    });
+    expect(view(h, A).reveal?.find((a) => a.playerId === botId(h))?.answered).toBe(false);
+  });
+
   it('plays on its own when the person does nothing, then waits for them', () => {
     const h = setupBot();
-    h.time.advance(5000 + 3000 + 3700 + 1);
+    h.time.advance(5000 + 3000 + 1500);
     expect(h.room.currentPhase).toBe('REVEAL');
+    expect(view(h, A).outcome?.winner).toBe(botId(h));
     h.time.advance(60_000);
     expect(h.room.currentPhase).toBe('READY_CHECK');
     // Nothing else is scheduled: no rounds without the person.
     expect(h.time.pendingTimers).toBe(0);
+  });
+
+  it('answers within the time limit even with the slowest delay', () => {
+    const h = setup({ random: () => 0.999999 });
+    h.room.join(A, 'Alan');
+    h.room.addBot('Compu 🤖');
+    h.room.pickLetter(A, 'Z');
+    h.time.advance(5000); // bot picks before the 5 s limit
+    expect(h.room.currentPhase).toBe('COUNTDOWN');
+    h.time.advance(3000);
+    h.time.advance(2900); // botAnswerMs max, capped below answerMs
+    expect(view(h, A).outcome?.reason).toBe('VALID_WORD');
   });
 
   it('stops its moves when the person disconnects and resumes on reconnect', () => {

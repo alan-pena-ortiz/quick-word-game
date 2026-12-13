@@ -23,6 +23,7 @@ export function makeView(overrides: Partial<RoomView> = {}): RoomView {
     yourLetter: null,
     answering: null,
     reveal: null,
+    outcome: null,
     ready: [],
     ...overrides,
   };

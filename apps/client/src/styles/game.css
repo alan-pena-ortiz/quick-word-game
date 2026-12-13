@@ -365,13 +365,6 @@
   text-align: center;
 }
 
-.reveal__cheer {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: var(--yellow);
-}
-
 .reveal-card {
   display: flex;
   flex-direction: column;
@@ -387,6 +380,46 @@
 
 .reveal-card--invalid {
   border-color: var(--pink);
+}
+
+.reveal-card--none {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.reveal-card--winner {
+  border-color: var(--yellow);
+  box-shadow:
+    0 0 0 3px rgba(255, 201, 60, 0.35),
+    0 14px 30px rgba(0, 0, 0, 0.3);
+}
+
+.reveal-card__trophy {
+  font-size: 1.3rem;
+}
+
+.outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+}
+
+.outcome__title {
+  margin: 0;
+  font-size: clamp(1.8rem, 8vw, 2.4rem);
+  font-weight: 700;
+  color: var(--yellow);
+}
+
+.outcome--opponent .outcome__title,
+.outcome--none .outcome__title {
+  color: var(--text);
+}
+
+.outcome__reason {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--text-soft);
 }
 
 .reveal-card__header {

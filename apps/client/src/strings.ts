@@ -90,7 +90,6 @@ export const strings = {
     sendLabel: 'Enviar palabra',
     sent: '¡Enviado!',
     timeUp: '¡Tiempo!',
-    waitingOpponent: (name: string) => `Esperando la respuesta de ${name}…`,
     secondsLeft: (seconds: number) => `${seconds} segundos`,
   },
 
@@ -102,13 +101,25 @@ export const strings = {
     validLabel: 'Válida',
     invalidLabel: 'No vale',
     noAnswer: 'Sin respuesta',
+    noAnswerMark: '—',
+    winnerMark: '🏆',
+    winnerLabel: 'Ganó esta ronda',
+    youWon: '🏆 ¡Ganaste!',
+    opponentWon: (name: string) => `🏆 ¡Ganó ${name}!`,
+    nobodyWon: '⏰ ¡Se acabó el tiempo!',
+    reasonValidYou: 'Tu palabra llegó primero y sí vale.',
+    reasonValidOther: (name: string) => `La palabra de ${name} llegó primero y sí vale.`,
+    reasonInvalidYou: (letter: Letter) =>
+      `Tu palabra llegó primero, pero no empieza con ${letter}.`,
+    reasonInvalidOther: (name: string, letter: Letter) =>
+      `La palabra de ${name} llegó primero, pero no empieza con ${letter}.`,
+    reasonTimeUp: 'Nadie mandó una palabra a tiempo. Nadie gana esta ronda.',
     chose: (chooser: string, letter: Letter, receiver: string) =>
       `${chooser} eligió ${letter} para ${receiver}`,
     randomLetter: (chooser: string) => `(${chooser} no eligió, así que fue al azar)`,
     playAgain: 'Otra ronda',
     waitingFor: (name: string) => `Esperando a ${name}…`,
     opponentReady: (name: string) => `¡${name} quiere otra ronda!`,
-    bothValid: '¡Los dos la armaron! 🎉',
     leave: 'Salir',
   },
 

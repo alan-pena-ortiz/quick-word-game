@@ -1,4 +1,4 @@
-import { ALPHABET } from '@qwg/shared';
+import { ALPHABET, type RoomView, type RoundEndReason } from '@qwg/shared';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PhaseScreen } from '../pages/RoomPage';
@@ -172,14 +172,39 @@ describe('countdown and answering', () => {
       expect(game.submitAnswer).toHaveBeenCalledTimes(1);
     });
 
-    it('auto-submits whatever is typed when the timer hits 0', () => {
+    it('does not auto-submit typed text when time runs out', () => {
       const { game } = renderPhase(answeringView());
-      fireEvent.change(screen.getByTestId('answer-input'), { target: { value: 'kil' } });
-      expect(game.submitAnswer).not.toHaveBeenCalled();
+      const input = screen.getByTestId('answer-input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: 'kil' } });
       act(() => {
-        vi.advanceTimersByTime(3001);
+        vi.advanceTimersByTime(3500);
       });
-      expect(game.submitAnswer).toHaveBeenCalledWith('kil');
+      // Only a word sent on purpose counts: the first one ends the round.
+      expect(game.submitAnswer).not.toHaveBeenCalled();
+      expect(screen.getByTestId('answer-feedback').textContent).toBe(strings.answering.timeUp);
+      expect((screen.getByTestId('answer-submit') as HTMLButtonElement).disabled).toBe(true);
+      // Typing after the time is up changes nothing.
+      fireEvent.change(input, { target: { value: 'kiwi' } });
+      expect(input.value).toBe('kil');
+      fireEvent.submit(input.form!);
+      expect(game.submitAnswer).not.toHaveBeenCalled();
+    });
+
+    it('sends a word only once, even with repeated Enter presses', () => {
+      const { game } = renderPhase(answeringView());
+      const input = screen.getByTestId('answer-input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: 'Kiwi' } });
+      fireEvent.submit(input.form!);
+      fireEvent.submit(input.form!);
+      expect(game.submitAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not send a blank word', () => {
+      const { game } = renderPhase(answeringView());
+      const input = screen.getByTestId('answer-input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '   ' } });
+      fireEvent.submit(input.form!);
+      expect(game.submitAnswer).not.toHaveBeenCalled();
     });
 
     it('does not send an empty answer at the end of time', () => {
@@ -193,66 +218,134 @@ describe('countdown and answering', () => {
 });
 
 describe('reveal', () => {
-  const reveal = (meValid: boolean) =>
-    makeView({
+  type Scenario = {
+    reason: RoundEndReason;
+    endedBy: string | null;
+    winner: string | null;
+  };
+
+  /**
+   * I had to answer with K (chosen by Andrea at random), Andrea with M.
+   * Only the player who ended the round has a word.
+   */
+  function reveal({ reason, endedBy, winner }: Scenario): RoomView {
+    const word = (playerId: string) => {
+      if (endedBy !== playerId) return { answered: false, text: '', valid: false };
+      const valid = reason === 'VALID_WORD';
+      const text = playerId === ME ? (valid ? 'Koala' : 'Mesa') : valid ? 'Mango' : 'Kiwi';
+      return { answered: true, text, valid };
+    };
+    return makeView({
       phase: 'REVEAL',
       round: 3,
       reveal: [
-        {
-          playerId: OPPONENT,
-          text: '',
-          valid: false,
-          letter: 'M',
-          chosenBy: ME,
-          randomLetter: false,
-        },
-        {
-          playerId: ME,
-          text: meValid ? 'Koala' : 'Mesa',
-          valid: meValid,
-          letter: 'K',
-          chosenBy: OPPONENT,
-          randomLetter: true,
-        },
+        { playerId: OPPONENT, ...word(OPPONENT), letter: 'M', chosenBy: ME, randomLetter: false },
+        { playerId: ME, ...word(ME), letter: 'K', chosenBy: OPPONENT, randomLetter: true },
       ],
+      outcome: { reason, endedBy, winner },
     });
+  }
 
-  it('lets the player leave from the results', () => {
-    const view = reveal(true);
-    const onLeave = vi.fn();
-    renderWithGame(<PhaseScreen view={view} onLeave={onLeave} />, makeGame({ view }));
-    fireEvent.click(screen.getByTestId('reveal-leave'));
-    expect(onLeave).toHaveBeenCalled();
+  const outcome = () => screen.getByTestId('round-outcome');
+  const card = (playerId: string) => screen.getByTestId(`reveal-card-${playerId}`);
+
+  it('you send a right word first: you win, with confetti', () => {
+    renderPhase(reveal({ reason: 'VALID_WORD', endedBy: ME, winner: ME }));
+    expect(outcome().dataset.result).toBe('you');
+    expect(outcome().dataset.reason).toBe('VALID_WORD');
+    expect(outcome().textContent).toContain(strings.reveal.youWon);
+    expect(outcome().textContent).toContain(strings.reveal.reasonValidYou);
+    expect(card(ME).dataset.state).toBe('valid');
+    expect(card(ME).dataset.winner).toBe('true');
+    expect(card(ME).textContent).toContain('“Koala”');
+    expect(card(ME).textContent).toContain(strings.reveal.winnerMark);
+    expect(card(OPPONENT).dataset.state).toBe('none');
+    expect(card(OPPONENT).dataset.winner).toBe('false');
+    expect(card(OPPONENT).textContent).toContain(strings.reveal.noAnswer);
+    expect(card(OPPONENT).textContent).not.toContain(strings.reveal.invalid);
+    expect(screen.getByTestId('confetti')).toBeTruthy();
   });
 
-  it('renders both cards with validity and who chose what', () => {
-    const { game } = renderPhase(reveal(true));
-    const mine = screen.getByTestId(`reveal-card-${ME}`);
-    const theirs = screen.getByTestId(`reveal-card-${OPPONENT}`);
-    expect(mine.dataset.valid).toBe('true');
-    expect(theirs.dataset.valid).toBe('false');
-    expect(mine.textContent).toContain('“Koala”');
-    expect(mine.textContent).toContain('Andrea eligió K para Alan');
-    expect(mine.textContent).toContain(strings.reveal.randomLetter('Andrea'));
-    expect(theirs.textContent).toContain(strings.reveal.noAnswer);
-    expect(theirs.textContent).toContain('Alan eligió M para Andrea');
+  it('you send a wrong word first: the opponent wins although they wrote nothing', () => {
+    renderPhase(reveal({ reason: 'INVALID_WORD', endedBy: ME, winner: OPPONENT }));
+    expect(outcome().dataset.result).toBe('opponent');
+    expect(outcome().textContent).toContain(strings.reveal.opponentWon('Andrea'));
+    expect(outcome().textContent).toContain(strings.reveal.reasonInvalidYou('K'));
+    expect(card(ME).dataset.state).toBe('invalid');
+    expect(card(ME).dataset.winner).toBe('false');
+    expect(card(ME).textContent).toContain('“Mesa”');
+    expect(card(OPPONENT).dataset.state).toBe('none');
+    expect(card(OPPONENT).dataset.winner).toBe('true');
+    expect(card(OPPONENT).textContent).toContain(strings.reveal.winnerMark);
     expect(screen.queryByTestId('confetti')).toBeNull();
+  });
 
+  it('the opponent sends a right word first: they win', () => {
+    renderPhase(reveal({ reason: 'VALID_WORD', endedBy: OPPONENT, winner: OPPONENT }));
+    expect(outcome().dataset.result).toBe('opponent');
+    expect(outcome().textContent).toContain(strings.reveal.opponentWon('Andrea'));
+    expect(outcome().textContent).toContain(strings.reveal.reasonValidOther('Andrea'));
+    expect(card(OPPONENT).dataset.state).toBe('valid');
+    expect(card(OPPONENT).dataset.winner).toBe('true');
+    expect(card(ME).dataset.state).toBe('none');
+    expect(screen.queryByTestId('confetti')).toBeNull();
+  });
+
+  it('the opponent sends a wrong word first: you win without writing anything', () => {
+    renderPhase(reveal({ reason: 'INVALID_WORD', endedBy: OPPONENT, winner: ME }));
+    expect(outcome().dataset.result).toBe('you');
+    expect(outcome().textContent).toContain(strings.reveal.youWon);
+    expect(outcome().textContent).toContain(strings.reveal.reasonInvalidOther('Andrea', 'M'));
+    expect(card(OPPONENT).dataset.state).toBe('invalid');
+    expect(card(OPPONENT).textContent).toContain('“Kiwi”');
+    expect(card(ME).dataset.state).toBe('none');
+    expect(card(ME).dataset.winner).toBe('true');
+    expect(screen.getByTestId('confetti')).toBeTruthy();
+  });
+
+  it('nobody sends a word in time: nobody wins', () => {
+    renderPhase(reveal({ reason: 'TIME_UP', endedBy: null, winner: null }));
+    expect(outcome().dataset.result).toBe('none');
+    expect(outcome().textContent).toContain(strings.reveal.nobodyWon);
+    expect(outcome().textContent).toContain(strings.reveal.reasonTimeUp);
+    for (const id of [ME, OPPONENT]) {
+      expect(card(id).dataset.state).toBe('none');
+      expect(card(id).dataset.winner).toBe('false');
+      expect(card(id).textContent).not.toContain(strings.reveal.winnerMark);
+    }
+    expect(screen.queryByTestId('confetti')).toBeNull();
+  });
+
+  it('shows who chose each letter and when it was random', () => {
+    renderPhase(reveal({ reason: 'VALID_WORD', endedBy: ME, winner: ME }));
+    expect(card(ME).textContent).toContain('Andrea eligió K para Alan');
+    expect(card(ME).textContent).toContain(strings.reveal.randomLetter('Andrea'));
+    expect(card(OPPONENT).textContent).toContain('Alan eligió M para Andrea');
+  });
+
+  it('plays again and waits for the opponent', () => {
+    const view = reveal({ reason: 'VALID_WORD', endedBy: ME, winner: ME });
+    const { game } = renderPhase(view);
     fireEvent.click(screen.getByTestId('play-again'));
     expect(game.ready).toHaveBeenCalled();
   });
 
   it('waits for the opponent after pressing play again', () => {
-    renderPhase({ ...reveal(false), phase: 'READY_CHECK', ready: [ME] });
+    renderPhase({
+      ...reveal({ reason: 'TIME_UP', endedBy: null, winner: null }),
+      phase: 'READY_CHECK',
+      ready: [ME],
+    });
     expect((screen.getByTestId('play-again') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('ready-status').textContent).toBe('Esperando a Andrea…');
   });
 
-  it('throws confetti when both answers are valid', () => {
-    const view = reveal(true);
-    view.reveal = view.reveal!.map((answer) => ({ ...answer, text: 'Kiwi', valid: true }));
-    renderPhase(view);
-    expect(screen.getByTestId('confetti')).toBeTruthy();
+  it('lets the player leave from the results', () => {
+    const view = reveal({ reason: 'VALID_WORD', endedBy: ME, winner: ME });
+    const onLeave = vi.fn();
+    renderWithGame(<PhaseScreen view={view} onLeave={onLeave} />, makeGame({ view }));
+    fireEvent.click(screen.getByTestId('reveal-leave'));
+    expect(onLeave).toHaveBeenCalled();
   });
 });
 

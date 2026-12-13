@@ -67,7 +67,9 @@ function client(
   clients.push(socket);
   const states: RoomView[] = [];
   const cancels: string[] = [];
+  const errors: ErrorPayload[] = [];
   socket.on('room:state', (view) => states.push(view));
+  socket.on('room:error', (error) => errors.push(error));
   socket.on('round:cancelled', ({ reason }) => cancels.push(reason));
 
   function waitFor(predicate: (view: RoomView) => boolean, timeoutMs = 3000): Promise<RoomView> {
@@ -98,7 +100,7 @@ function client(
     });
   }
 
-  return { socket, playerId, states, cancels, waitFor, emit };
+  return { socket, playerId, states, cancels, errors, waitFor, emit };
 }
 
 function connected(socket: Client): Promise<void> {
@@ -196,9 +198,9 @@ describe('Socket.IO', () => {
       a.waitFor((v) => v.phase === 'ANSWERING'),
       b.waitFor((v) => v.phase === 'ANSWERING'),
     ]);
+    // A's right word ends the round for both at once; B's word arrives too late.
     expect(await a.emit('round:answer', { text: 'ñandú' })).toEqual({ ok: true, data: null });
-    const bAfterA = await b.waitFor((v) => v.answering?.opponentAnswered === true);
-    expect(JSON.stringify(bAfterA)).not.toContain('ñandú');
+    await b.waitFor((v) => v.phase === 'REVEAL');
     expect(await b.emit('round:answer', { text: 'Mesa' })).toEqual({ ok: true, data: null });
 
     const reveal = await a.waitFor((v) => v.phase === 'REVEAL');
@@ -208,9 +210,11 @@ describe('Socket.IO', () => {
     expect(aPub).not.toBe(a.playerId);
     expect(JSON.stringify(reveal)).not.toContain(a.playerId);
     expect(JSON.stringify(reveal)).not.toContain(b.playerId);
+    expect(reveal.outcome).toEqual({ reason: 'VALID_WORD', endedBy: aPub, winner: aPub });
     expect(reveal.reveal).toEqual([
       {
         playerId: aPub,
+        answered: true,
         text: 'ñandú',
         valid: true,
         letter: 'Ñ',
@@ -219,14 +223,20 @@ describe('Socket.IO', () => {
       },
       {
         playerId: bPub,
-        text: 'Mesa',
+        answered: false,
+        text: '',
         valid: false,
         letter: 'K',
         chosenBy: aPub,
         randomLetter: false,
       },
     ]);
-    await b.waitFor((v) => v.phase === 'REVEAL');
+    // B's late word was ignored silently: same result, no error shown.
+    const bReveal = b.states.filter((v) => v.phase === 'REVEAL').at(-1);
+    expect(bReveal?.outcome).toEqual(reveal.outcome);
+    expect(JSON.stringify(b.states)).not.toContain('Mesa');
+    expect(a.errors).toEqual([]);
+    expect(b.errors).toEqual([]);
 
     // Play again.
     await a.emit('round:ready', {});
@@ -251,6 +261,91 @@ describe('Socket.IO', () => {
     const alone = await a.waitFor((v) => v.players.length === 1);
     expect(alone.phase).toBe('WAITING_PLAYERS');
     expect(a.cancels).toContain('PLAYER_LEFT');
+  });
+
+  /** Two connected players in a room, both in ANSWERING. A answers with K, B with M. */
+  let pairCount = 0;
+  async function answeringPair() {
+    // Each pair gets its own IP so the per-IP room limit (3 here) is not in the way.
+    pairCount += 1;
+    const headers = { 'X-Forwarded-For': `198.18.${pairCount}.1` };
+    const a = client(randomUUID(), 'Alan', { headers });
+    const b = client(randomUUID(), 'Bea', { headers });
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+    if (!created.ok) throw new Error('room:create failed');
+    expect((await b.emit('room:join', { code: created.data.code, name: 'Bea' })).ok).toBe(true);
+    await a.waitFor((v) => v.phase === 'PICKING');
+    await a.emit('round:pickLetter', { letter: 'M' });
+    await b.emit('round:pickLetter', { letter: 'K' });
+    await Promise.all([
+      a.waitFor((v) => v.phase === 'ANSWERING'),
+      b.waitFor((v) => v.phase === 'ANSWERING'),
+    ]);
+    return { a, b };
+  }
+
+  it('a wrong first word gives the win to the opponent, who wrote nothing', async () => {
+    const { a, b } = await answeringPair();
+    expect(await a.emit('round:answer', { text: 'Mesa' })).toEqual({ ok: true, data: null });
+    const [ra, rb] = await Promise.all([
+      a.waitFor((v) => v.phase === 'REVEAL'),
+      b.waitFor((v) => v.phase === 'REVEAL'),
+    ]);
+    const outcome = { reason: 'INVALID_WORD', endedBy: ra.you, winner: rb.you };
+    expect(ra.outcome).toEqual(outcome);
+    expect(rb.outcome).toEqual(outcome);
+    expect(rb.reveal?.find((r) => r.playerId === rb.you)).toMatchObject({ answered: false });
+  });
+
+  it('two words sent at the same moment: exactly one decides, both agree, no errors', async () => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { a, b } = await answeringPair();
+      // Both right words, fired together.
+      const [ackA, ackB] = await Promise.all([
+        a.emit('round:answer', { text: 'Koala' }),
+        b.emit('round:answer', { text: 'Mango' }),
+      ]);
+      expect(ackA).toEqual({ ok: true, data: null });
+      expect(ackB).toEqual({ ok: true, data: null });
+      const [ra, rb] = await Promise.all([
+        a.waitFor((v) => v.phase === 'REVEAL'),
+        b.waitFor((v) => v.phase === 'REVEAL'),
+      ]);
+      expect(ra.outcome).toEqual(rb.outcome);
+      expect(ra.outcome?.reason).toBe('VALID_WORD');
+      expect(ra.outcome?.winner).toBe(ra.outcome?.endedBy);
+      expect([ra.you, rb.you]).toContain(ra.outcome?.winner);
+      // Only the winning word is shown.
+      expect(ra.reveal?.filter((r) => r.answered)).toHaveLength(1);
+      expect(a.errors).toEqual([]);
+      expect(b.errors).toEqual([]);
+      a.socket.disconnect();
+      b.socket.disconnect();
+    }
+  });
+
+  it('nobody sends a word: the round ends when time is up and nobody wins', async () => {
+    const { a, b } = await answeringPair();
+    const [ra, rb] = await Promise.all([
+      a.waitFor((v) => v.phase === 'REVEAL'),
+      b.waitFor((v) => v.phase === 'REVEAL'),
+    ]);
+    for (const view of [ra, rb]) {
+      expect(view.outcome).toEqual({ reason: 'TIME_UP', endedBy: null, winner: null });
+      expect(view.reveal?.every((r) => !r.answered)).toBe(true);
+    }
+  });
+
+  it('rejects a blank word without ending the round', async () => {
+    const { a, b } = await answeringPair();
+    expect(await a.emit('round:answer', { text: '   ' })).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PAYLOAD' },
+    });
+    expect(await b.emit('round:answer', { text: 'Mango' })).toEqual({ ok: true, data: null });
+    const rb = await b.waitFor((v) => v.phase === 'REVEAL');
+    expect(rb.outcome).toEqual({ reason: 'VALID_WORD', endedBy: rb.you, winner: rb.you });
   });
 
   it('reports ROOM_NOT_FOUND, INVALID_NAME and NOT_IN_ROOM', async () => {
@@ -364,10 +459,15 @@ describe('Socket.IO', () => {
 
     expect(await a.emit('round:pickLetter', { letter: 'Q' })).toEqual({ ok: true, data: null });
     await a.waitFor((v) => v.phase === 'ANSWERING');
-    expect(await a.emit('round:answer', { text: 'Ardilla' })).toEqual({ ok: true, data: null });
+    // The person does not answer: the computer sends a right word and wins.
     const reveal = await a.waitFor((v) => v.phase === 'REVEAL' || v.phase === 'READY_CHECK');
     const botAnswer = reveal.reveal?.find((r) => r.playerId === bot?.playerId);
-    expect(botAnswer).toMatchObject({ letter: 'Q', valid: true });
+    expect(botAnswer).toMatchObject({ answered: true, letter: 'Q', valid: true });
+    expect(reveal.outcome).toEqual({
+      reason: 'VALID_WORD',
+      endedBy: bot?.playerId,
+      winner: bot?.playerId,
+    });
 
     expect(await a.emit('room:leave', {})).toEqual({ ok: true, data: null });
     expect(await b.emit('room:join', { code, name: 'Bea' })).toMatchObject({

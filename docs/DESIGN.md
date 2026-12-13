@@ -28,11 +28,11 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 | Username                | 2–20 characters, duplicates allowed, editable via an icon                                                                                   |
 | Alphabet                | Spanish, **27 letters** (A–Z + Ñ)                                                                                                           |
 | Letter selection        | Each player picks the opponent's letter, secretly and simultaneously. If a player does not pick, a random letter is assigned                |
-| Rounds                  | Unlimited, no scoring                                                                                                                       |
+| Rounds                  | Unlimited; each round has a winner (see 4.2), no running score                                                                              |
 | Round pacing            | Pick (5 s) → 3-2-1 countdown → type (3 s) → reveal                                                                                          |
 | Answer input            | A single field per round (not a free chat)                                                                                                  |
 | Validation              | Only that the word starts with the letter (case- and accent-insensitive; Ñ ≠ N)                                                             |
-| Invalid or empty answer | Still shown, flagged ❌ / "no answer"                                                                                                       |
+| Invalid or empty answer | The first word sent ends the round: a right one wins, a wrong one hands the win to the opponent; the other card shows "no answer"           |
 | Latency                 | Server accepts up to 3 s + 700 ms grace                                                                                                     |
 | Next round              | Both players press "Play again"                                                                                                             |
 | Invitation              | One unique link per room, max 2 players; full room → message + "Create my room"                                                             |
@@ -44,7 +44,7 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 
 ### Assumptions I made (confirm or correct)
 
-1. When the countdown reaches 0, the client **auto-submits** whatever is in the input, even without pressing Enter.
+1. Only a word the player sends on purpose (Enter or the send button) counts. When time runs out, whatever is typed but not sent is discarded; there is no auto-submit, because the first word sent decides the round.
 2. A "word" is any text of 1–30 characters whose first character matches the letter (a single letter or several words are allowed).
 3. On reveal, each player sees which letter the other chose for them and which letter they chose.
 4. A room is deleted as soon as its last player leaves it on purpose (the leave button, or creating another room). A room emptied by disconnects is kept for 30 minutes, so players can come back.
@@ -63,7 +63,7 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 4. **Pick a letter:** 27-letter keyboard. Text: "Pick the letter for _Andrea_". 5 s bar. The chosen letter is highlighted while waiting for the other player.
 5. **3-2-1 countdown:** the received letter stays a mystery: a big "?" and "¡Tu letra aparecerá aquí!" take its place. The letter appears exactly when the countdown reaches 0, using the synced clock, so it does not wait for the server's `ANSWERING` update. The server still sends the letter at `COUNTDOWN` so it is on the phone in time; hiding it is a presentation choice, not a secret.
 6. **Type (3 s):** big letter, focused input, countdown ring.
-7. **Reveal:** two cards with each player's word, ✅/❌, and "_Alan_ chose **K** for _Andrea_".
+7. **Reveal:** a headline with the result ("🏆 ¡Ganaste!", "🏆 ¡Ganó Andrea!" or "⏰ ¡Se acabó el tiempo!") and why; two cards with the word that ended the round (✅/❌), "no answer" for the other player, a 🏆 and a yellow border on the winner's card, and "_Alan_ chose **K** for _Andrea_". Confetti when you win.
 8. **Between rounds:** **"Play again"** button with the state "Waiting for _Andrea_…".
 9. **Special states:** connecting (Render may be waking up), room full, opponent disconnected (retrying for 30 s), room expired.
 
@@ -119,7 +119,7 @@ Important: `Ñ` must be handled **before** stripping diacritics, because `NFD` d
 WAITING_PLAYERS ──(2 connected)──▶ PICKING ──(both picked or 5 s)──▶ COUNTDOWN (3 s)
         ▲                                                                  │
         │                                                                  ▼
-   READY_CHECK ◀─────────────────── REVEAL ◀──(both sent or 3 s + 0.7 s)── ANSWERING
+   READY_CHECK ◀─────────────────── REVEAL ◀─(first word or 3 s + 0.7 s)── ANSWERING
         │
         └──(both press "Play again")──▶ PICKING
 ```
@@ -128,15 +128,20 @@ Rules:
 
 - If a player does not pick within 5 s: a random letter is assigned for the opponent (it may repeat the previous round's letter).
 - `ANSWERING` lasts exactly 3,000 ms from `answerStartsAt`; the server closes it at 3,700 ms at the latest.
-- Each player can submit **one** answer per round; the first one counts.
-- Answers are **not sent to the opponent** until `REVEAL`.
+- **The first word sent ends the round for both players**, at once:
+  - if it starts with the sender's letter, the **sender wins** (`VALID_WORD`);
+  - if it does not, the **opponent wins**, even without having written anything (`INVALID_WORD`);
+  - if nobody sends a word before 3,700 ms, **nobody wins** (`TIME_UP`).
+- "First" means first to reach the server. A word that arrives after the round ended is ignored and acknowledged as ok, so the slower player sees no error. Two words sent at the same moment: exactly one decides and both players see the same result.
+- An empty or blank word is rejected (`INVALID_PAYLOAD`) and does not end the round.
+- `RoomView.outcome` carries `{ reason, endedBy, winner }` with public ids in `REVEAL` and `READY_CHECK`; `AnswerView.answered` tells the word that ended the round from the player who did not get to send one.
 - If someone disconnects during `PICKING`, `COUNTDOWN` or `ANSWERING`, the round is cancelled and returns to `PICKING` on reconnect. In `REVEAL` or `READY_CHECK` nothing happens.
 
 ### 4.3 Playing against the computer
 
 - "Play against the computer" on the home screen creates a room with `vsBot: true`. The server seats a computer player ("Compu 🤖") in the second seat, so the round starts at once without an invite link.
 - The computer player lives inside the room (`GameRoom.addBot`): it has no socket, is always connected, and its id (`bot:<uuid>`) can never match a handshake id, which must be a UUID.
-- Its moves are room timers that run only during a round: it picks a random letter after 0.8–2.5 s, answers 0.7–2.3 s after typing starts with a word from a per-letter list (`botWords.ts`), and presses "Play again" 1.2 s after the reveal. With no person acting, the room stops at `READY_CHECK`; it never plays rounds on its own.
+- Its moves are room timers that run only during a round: it picks a random letter after 0.8–2.5 s, answers 1.5–2.9 s after typing starts with a right word from a per-letter list (`botWords.ts`), so a person who sends a right word faster beats it, and presses "Play again" 1.2 s after the reveal. With no person acting, the room stops at `READY_CHECK`; it never plays rounds on its own.
 - It does not count as a person: the room is deleted when the person leaves, and it expires 30 min after the person disconnects. A room with the computer is full, so nobody else can join it.
 
 ---

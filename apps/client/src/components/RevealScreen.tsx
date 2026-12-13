@@ -1,4 +1,4 @@
-import type { AnswerView, RoomView } from '@qwg/shared';
+import type { AnswerView, RoomView, RoundOutcome } from '@qwg/shared';
 import { getOpponent, playerName } from '../game/selectors';
 import { strings } from '../strings';
 import { Confetti } from './Confetti';
@@ -13,27 +13,51 @@ function RevealCard({
   index: number;
 }) {
   const isYou = answer.playerId === view.you;
+  const isWinner = view.outcome?.winner === answer.playerId;
   const name = playerName(view, answer.playerId);
   const chooser = playerName(view, answer.chosenBy);
-  const hasText = answer.text.trim().length > 0;
+  const hasText = answer.answered && answer.text.trim().length > 0;
+  const state = !answer.answered ? 'none' : answer.valid ? 'valid' : 'invalid';
+  const classes = ['card', 'reveal-card', `reveal-card--${state}`];
+  if (isWinner) classes.push('reveal-card--winner');
   return (
     <article
-      className={`card reveal-card ${answer.valid ? 'reveal-card--valid' : 'reveal-card--invalid'}`}
+      className={classes.join(' ')}
       style={{ animationDelay: `${index * 0.15}s` }}
       data-testid={`reveal-card-${answer.playerId}`}
-      data-valid={answer.valid ? 'true' : 'false'}
+      data-state={state}
+      data-winner={isWinner ? 'true' : 'false'}
     >
       <header className="reveal-card__header">
         <span className="reveal-card__name">
           {name}
           {isYou && <span className="tag">{strings.reveal.you}</span>}
+          {isWinner && (
+            <span
+              className="reveal-card__trophy"
+              role="img"
+              aria-label={strings.reveal.winnerLabel}
+            >
+              {strings.reveal.winnerMark}
+            </span>
+          )}
         </span>
         <span
           className="reveal-card__mark"
           role="img"
-          aria-label={answer.valid ? strings.reveal.validLabel : strings.reveal.invalidLabel}
+          aria-label={
+            state === 'none'
+              ? strings.reveal.noAnswer
+              : state === 'valid'
+                ? strings.reveal.validLabel
+                : strings.reveal.invalidLabel
+          }
         >
-          {answer.valid ? strings.reveal.valid : strings.reveal.invalid}
+          {state === 'none'
+            ? strings.reveal.noAnswerMark
+            : state === 'valid'
+              ? strings.reveal.valid
+              : strings.reveal.invalid}
         </span>
       </header>
       <p className={hasText ? 'reveal-card__word' : 'reveal-card__word reveal-card__word--empty'}>
@@ -47,6 +71,45 @@ function RevealCard({
         <p className="reveal-card__note">{strings.reveal.randomLetter(chooser)}</p>
       )}
     </article>
+  );
+}
+
+/** Headline and explanation of who won the round. */
+function OutcomeBanner({ view, outcome }: { view: RoomView; outcome: RoundOutcome }) {
+  const youWon = outcome.winner === view.you;
+  const title =
+    outcome.winner === null
+      ? strings.reveal.nobodyWon
+      : youWon
+        ? strings.reveal.youWon
+        : strings.reveal.opponentWon(playerName(view, outcome.winner));
+
+  const endedByYou = outcome.endedBy === view.you;
+  const enderName = outcome.endedBy ? playerName(view, outcome.endedBy) : '';
+  const enderLetter = view.reveal?.find((a) => a.playerId === outcome.endedBy)?.letter;
+  let reason: string = strings.reveal.reasonTimeUp;
+  if (outcome.reason === 'VALID_WORD') {
+    reason = endedByYou
+      ? strings.reveal.reasonValidYou
+      : strings.reveal.reasonValidOther(enderName);
+  } else if (outcome.reason === 'INVALID_WORD' && enderLetter) {
+    reason = endedByYou
+      ? strings.reveal.reasonInvalidYou(enderLetter)
+      : strings.reveal.reasonInvalidOther(enderName, enderLetter);
+  }
+
+  const result = outcome.winner === null ? 'none' : youWon ? 'you' : 'opponent';
+  return (
+    <div
+      className={`outcome outcome--${result}`}
+      data-testid="round-outcome"
+      data-reason={outcome.reason}
+      data-result={result}
+      role="status"
+    >
+      <p className="outcome__title">{title}</p>
+      <p className="outcome__reason">{reason}</p>
+    </div>
   );
 }
 
@@ -65,13 +128,13 @@ export function RevealScreen({
   const opponent = getOpponent(view);
   const youReady = view.ready.includes(view.you);
   const opponentReady = opponent ? view.ready.includes(opponent.playerId) : false;
-  const allValid = answers.length >= 2 && answers.every((answer) => answer.valid);
+  const youWon = view.outcome !== null && view.outcome.winner === view.you;
 
   return (
     <section className="stack reveal">
-      {allValid && <Confetti key={view.round} />}
+      {youWon && <Confetti key={view.round} />}
       <h1 className="title">{strings.reveal.round(view.round)}</h1>
-      {allValid && <p className="reveal__cheer">{strings.reveal.bothValid}</p>}
+      {view.outcome && <OutcomeBanner view={view} outcome={view.outcome} />}
       {answers.map((answer, index) => (
         <RevealCard key={answer.playerId} view={view} answer={answer} index={index} />
       ))}
