@@ -162,7 +162,7 @@ quick-word-game/
 │     └─ Dockerfile            # portable: Render and Fly.io
 ├─ packages/
 │  └─ shared/            # event types, alphabet, normalize/validate, constants
-├─ docs/DISENO.md
+├─ docs/DESIGN.md
 ├─ .github/workflows/ci.yml
 ├─ pnpm-workspace.yaml
 └─ README.md
