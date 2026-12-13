@@ -20,6 +20,8 @@ import type {
   Phase,
   PlayerView,
   RoomView,
+  RoundEndReason,
+  RoundOutcome,
   WordValidator,
 } from '@qwg/shared';
 import { botWord } from './botWords';
@@ -73,7 +75,7 @@ export const DEFAULT_TIMINGS: Timings = {
   answerGraceMs: ANSWER_GRACE_MS,
   reconnectGraceMs: 30_000,
   botPickMs: [800, 2500],
-  botAnswerMs: [700, 2300],
+  botAnswerMs: [1500, 2900],
   botReadyMs: 1200,
 };
 
@@ -134,6 +136,13 @@ interface Answer {
   valid: boolean;
 }
 
+/** Round result with secret player ids; views map them to public ids. */
+interface Outcome {
+  reason: RoundEndReason;
+  endedBy: string | null;
+  winner: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // GameRoom: one room and its round state machine
 // ---------------------------------------------------------------------------
@@ -144,7 +153,9 @@ interface Answer {
  * the injected clock and scheduler, so tests can drive it with fake time.
  *
  * Phases: WAITING_PLAYERS → PICKING → COUNTDOWN → ANSWERING → REVEAL →
- * READY_CHECK → PICKING. A disconnect or leave during PICKING, COUNTDOWN or
+ * READY_CHECK → PICKING. The first word sent during ANSWERING ends the round
+ * for both players: a word with the right letter wins, a wrong one hands the
+ * win to the opponent. If nobody sends a word in time, nobody wins. A disconnect or leave during PICKING, COUNTDOWN or
  * ANSWERING cancels the round and returns to WAITING_PLAYERS; the next round
  * starts at PICKING as soon as both seats are filled and connected again.
  */
@@ -166,7 +177,9 @@ export class GameRoom {
   private phaseTimer: TimerHandle | null = null;
   /** Pick made by a player, i.e. the letter their opponent must answer with. */
   private picks = new Map<string, Pick>();
+  /** Words sent this round. The first one ends the round, so it holds at most one. */
   private answers = new Map<string, Answer>();
+  private outcome: Outcome | null = null;
   private readyIds = new Set<string>();
   private answerStartsAt: number | null = null;
   private answerEndsAt: number | null = null;
@@ -382,27 +395,35 @@ export class GameRoom {
   }
 
   /**
-   * Submits this round's answer. Accepted from answerStartsAt until
-   * answerEndsAt + grace (inclusive). Only the first answer counts; later
-   * submissions are ignored and still acknowledged as ok.
+   * Sends a word. Accepted from answerStartsAt until answerEndsAt + grace
+   * (inclusive). The first word ends the round at once: if it starts with the
+   * sender's letter the sender wins, otherwise the opponent wins. A word that
+   * arrives after the round already ended (the opponent was faster) is ignored
+   * and still acknowledged as ok. An empty word is rejected and changes nothing.
    */
   submitAnswer(playerId: string, rawText: string): EngineResult {
     if (!this.hasPlayer(playerId)) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (this.phase === 'REVEAL' || this.phase === 'READY_CHECK') return OK;
     if (this.phase !== 'ANSWERING') return fail('INVALID_PHASE', 'Not accepting answers now');
     if (this.clock.now() > this.answerDeadline()) {
       // The close timer is late; enforce the deadline by timestamp.
-      this.startReveal();
+      this.startReveal({ reason: 'TIME_UP', endedBy: null, winner: null });
       this.emitChange();
       return fail('INVALID_PHASE', 'Answer arrived too late');
     }
-    if (this.answers.has(playerId)) return OK;
 
     const text = normalizeAnswer(rawText);
+    if (text.length === 0) return fail('INVALID_PAYLOAD', 'Empty answer');
     const letter = this.letterFor(playerId);
-    const valid = letter !== null && text.length > 0 && this.validator.validate(text, letter);
+    const valid = letter !== null && this.validator.validate(text, letter);
     this.answers.set(playerId, { text, valid });
 
-    if (this.answers.size >= MAX_PLAYERS) this.startReveal();
+    const opponent = this.players.find((p) => p.playerId !== playerId);
+    this.startReveal(
+      valid
+        ? { reason: 'VALID_WORD', endedBy: playerId, winner: playerId }
+        : { reason: 'INVALID_WORD', endedBy: playerId, winner: opponent?.playerId ?? null },
+    );
     this.emitChange();
     return OK;
   }
@@ -464,6 +485,7 @@ export class GameRoom {
             }
           : null,
       reveal: revealed ? this.buildReveal() : null,
+      outcome: revealed ? this.outcomeView() : null,
       ready: revealed ? [...this.readyIds].map((id) => this.publicIdOf(id)) : [],
     };
   }
@@ -537,7 +559,7 @@ export class GameRoom {
     const delay = Math.max(0, this.answerDeadline() - this.clock.now() + 1);
     this.phaseTimer = this.scheduler.setTimeout(() => {
       this.phaseTimer = null;
-      this.startReveal();
+      this.startReveal({ reason: 'TIME_UP', endedBy: null, winner: null });
       this.emitChange();
     }, delay);
     for (const bot of this.bots()) {
@@ -553,15 +575,11 @@ export class GameRoom {
     }
   }
 
-  private startReveal(): void {
+  private startReveal(outcome: Outcome): void {
     this.clearPhaseTimer();
     this.phase = 'REVEAL';
     this.phaseEndsAt = null;
-    for (const player of this.players) {
-      if (!this.answers.has(player.playerId)) {
-        this.answers.set(player.playerId, { text: '', valid: false });
-      }
-    }
+    this.outcome = outcome;
     this.clearBotTimers();
     for (const bot of this.bots()) {
       this.scheduleBot(this.timings.botReadyMs, () => this.ready(bot.playerId));
@@ -624,17 +642,28 @@ export class GameRoom {
       const opponent = this.players.find((p) => p.playerId !== player.playerId);
       const pick = opponent ? this.picks.get(opponent.playerId) : undefined;
       if (!opponent || !pick) continue;
-      const answer = this.answers.get(player.playerId) ?? { text: '', valid: false };
+      const answer = this.answers.get(player.playerId);
       result.push({
         playerId: player.publicId,
-        text: answer.text,
-        valid: answer.valid,
+        answered: answer !== undefined,
+        text: answer?.text ?? '',
+        valid: answer?.valid ?? false,
         letter: pick.letter,
         chosenBy: opponent.publicId,
         randomLetter: pick.random,
       });
     }
     return result;
+  }
+
+  private outcomeView(): RoundOutcome | null {
+    if (!this.outcome) return null;
+    const { reason, endedBy, winner } = this.outcome;
+    return {
+      reason,
+      endedBy: endedBy === null ? null : this.publicIdOf(endedBy),
+      winner: winner === null ? null : this.publicIdOf(winner),
+    };
   }
 
   private dedupName(name: string, playerId: string): string {
@@ -662,6 +691,7 @@ export class GameRoom {
     this.phaseEndsAt = null;
     this.picks.clear();
     this.answers.clear();
+    this.outcome = null;
     this.readyIds.clear();
     this.answerStartsAt = null;
     this.answerEndsAt = null;

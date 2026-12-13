@@ -13,7 +13,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useGame } from '../game/GameContext';
 import { fractionLeft, getOpponent, secondsLeft } from '../game/selectors';
 import { useServerNow } from '../hooks/useServerNow';
-import { toLocalTime } from '../lib/clock';
 import { strings } from '../strings';
 
 /*
@@ -110,7 +109,7 @@ function CountdownRing({ fraction, seconds }: { fraction: number; seconds: numbe
 }
 
 export function RoundScreen({ view }: { view: RoomView }) {
-  const { pickLetter, submitAnswer, clockOffset } = useGame();
+  const { pickLetter, submitAnswer } = useGame();
   const now = useServerNow();
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
@@ -124,7 +123,6 @@ export function RoundScreen({ view }: { view: RoomView }) {
   const [attempt, setAttempt] = useState<Attempt>({ key: attemptKey, text: '', submitted: false });
   const current: Attempt =
     attempt.key === attemptKey ? attempt : { key: attemptKey, text: '', submitted: false };
-  const textRef = useRef('');
   const submittedRef = useRef(false);
 
   const submitted = current.submitted || (answering?.youAnswered ?? false);
@@ -133,35 +131,18 @@ export function RoundScreen({ view }: { view: RoomView }) {
   const open = started && !timeUp && !submitted;
 
   useEffect(() => {
-    textRef.current = '';
     submittedRef.current = false;
   }, [attemptKey]);
 
   const submit = (text: string) => {
     if (submittedRef.current) return;
     submittedRef.current = true;
-    textRef.current = text;
     setAttempt({ key: attemptKey, text, submitted: true });
     if (normalizeAnswer(text).length > 0) submitAnswer(text);
   };
 
-  // Auto-submit whatever was typed when the local timer reaches 0.
-  const answerEndsAt = answering?.answerEndsAt ?? null;
-  useEffect(() => {
-    if (answerEndsAt === null) return;
-    const delay = toLocalTime(answerEndsAt, clockOffset) - Date.now();
-    const timer = window.setTimeout(
-      () => {
-        if (submittedRef.current) return;
-        submittedRef.current = true;
-        const text = textRef.current;
-        setAttempt({ key: attemptKey, text, submitted: true });
-        if (normalizeAnswer(text).length > 0) submitAnswer(text);
-      },
-      Math.max(0, delay),
-    );
-    return () => window.clearTimeout(timer);
-  }, [answerEndsAt, attemptKey, clockOffset, submitAnswer]);
+  // No auto-submit when time runs out: only a word the player sends on purpose
+  // counts, because the first word sent ends the round for both players.
 
   // Best-effort focus when the countdown starts and when typing opens (Android/desktop).
   useEffect(() => {
@@ -198,9 +179,6 @@ export function RoundScreen({ view }: { view: RoomView }) {
       (answering?.youAnswered ?? false) ||
       (current.submitted && normalizeAnswer(current.text).length > 0);
     feedback = sentSomething ? strings.answering.sent : strings.answering.timeUp;
-    if (answering && !answering.opponentAnswered) {
-      feedback = `${feedback} ${strings.answering.waitingOpponent(opponentName)}`;
-    }
   } else if (started && current.text && yourLetter) {
     const valid = isValidAnswer(current.text, yourLetter);
     feedback = valid
@@ -312,7 +290,6 @@ export function RoundScreen({ view }: { view: RoomView }) {
             onChange={(event) => {
               if (!open) return;
               const text = event.target.value.slice(0, MAX_WORD);
-              textRef.current = text;
               setAttempt({ key: attemptKey, text, submitted: false });
             }}
           />
