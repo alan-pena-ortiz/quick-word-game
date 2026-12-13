@@ -1,0 +1,26 @@
+# Render Blueprint for the Quick Word Game server.
+# The frontend is deployed separately on Vercel.
+services:
+  - type: web
+    name: qwg-server
+    runtime: docker
+    plan: free
+    # Build from the repository root so the workspace (packages/shared) is in context.
+    dockerfilePath: ./apps/server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    # Rooms live in memory: run exactly one instance.
+    numInstances: 1
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render injects PORT itself; the server reads it (default 3001).
+      - key: CORS_ORIGIN
+        # The Vercel URL of the client, e.g. https://quick-word-game.vercel.app
+        # (comma-separated list allowed). Set it in the Render dashboard.
+        sync: false
+      - key: ROOM_TTL_MINUTES
+        value: '30'
+      - key: RECONNECT_GRACE_SECONDS
+        value: '30'
