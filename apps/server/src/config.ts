@@ -6,6 +6,9 @@ const EnvSchema = z.object({
   ROOM_TTL_MINUTES: z.coerce.number().positive().default(30),
   RECONNECT_GRACE_SECONDS: z.coerce.number().nonnegative().default(30),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+  MAX_CONNECTIONS_PER_IP: z.coerce.number().int().positive().default(20),
+  MAX_ROOMS: z.coerce.number().int().positive().default(5000),
 });
 
 export interface Config {
@@ -15,6 +18,15 @@ export interface Config {
   roomTtlMs: number;
   reconnectGraceMs: number;
   nodeEnv: 'development' | 'production' | 'test';
+  /**
+   * Reverse proxies in front of the server that append to X-Forwarded-For.
+   * The client IP is the entry they added (counted from the right); anything
+   * to its left is client-controlled and ignored. 0 = use the socket address.
+   */
+  trustedProxyHops: number;
+  maxConnectionsPerIp: number;
+  /** Global cap on active rooms, to bound memory use. */
+  maxRooms: number;
 }
 
 /** Reads and validates configuration from environment variables. */
@@ -34,6 +46,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     roomTtlMs: e.ROOM_TTL_MINUTES * 60_000,
     reconnectGraceMs: e.RECONNECT_GRACE_SECONDS * 1000,
     nodeEnv: e.NODE_ENV,
+    trustedProxyHops: e.TRUSTED_PROXY_HOPS,
+    maxConnectionsPerIp: e.MAX_CONNECTIONS_PER_IP,
+    maxRooms: e.MAX_ROOMS,
   };
 }
 

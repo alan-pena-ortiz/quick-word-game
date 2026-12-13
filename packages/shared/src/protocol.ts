@@ -4,6 +4,10 @@ export type Phase =
   'WAITING_PLAYERS' | 'PICKING' | 'COUNTDOWN' | 'ANSWERING' | 'REVEAL' | 'READY_CHECK';
 
 export interface PlayerView {
+  /**
+   * Public, random per-room id of this seat. It is NOT the secret playerId sent
+   * in the handshake, which the server never reveals to other players.
+   */
   playerId: string;
   /** Display name, de-duplicated within the room (e.g. "Alan (2)"). */
   name: string;
@@ -13,6 +17,7 @@ export interface PlayerView {
 }
 
 export interface AnswerView {
+  /** Public per-room id (see PlayerView.playerId). */
   playerId: string;
   text: string;
   valid: boolean;
@@ -31,6 +36,7 @@ export interface AnswerView {
  */
 export interface RoomView {
   code: string;
+  /** Your own public per-room id (see PlayerView.playerId). */
   you: string;
   phase: Phase;
   round: number;
@@ -68,7 +74,9 @@ export type ErrorCode =
   | 'RATE_LIMITED'
   | 'TOO_MANY_ROOMS'
   /** Handshake rejected; delivered as a `connect_error` message, not via ack. */
-  | 'INVALID_AUTH';
+  | 'INVALID_AUTH'
+  /** Too many simultaneous connections from one IP; delivered as `connect_error`. */
+  | 'TOO_MANY_CONNECTIONS';
 
 export interface ErrorPayload {
   code: ErrorCode;
@@ -80,6 +88,7 @@ export type CancelReason = 'PLAYER_DISCONNECTED' | 'PLAYER_LEFT';
 export type Ack<T> = (response: { ok: true; data: T } | { ok: false; error: ErrorPayload }) => void;
 
 export interface HandshakeAuth {
+  /** Secret bearer id kept in localStorage. Never shown to other players. */
   playerId: string;
   name: string;
 }

@@ -5,11 +5,15 @@ async function enterName(page: Page, name: string): Promise<void> {
   await page.getByTestId('name-submit').click();
 }
 
-async function playerIdOf(page: Page): Promise<string> {
-  const raw = await page.evaluate(() => localStorage.getItem('qwg.player'));
-  const identity = JSON.parse(raw ?? '{}') as { playerId?: string };
-  expect(identity.playerId).toBeTruthy();
-  return identity.playerId as string;
+/** Collects Content-Security-Policy violations reported by the browser. */
+function watchCsp(page: Page, violations: string[]): void {
+  page.on('console', (message) => {
+    if (/content security policy/i.test(message.text())) violations.push(message.text());
+  });
+}
+
+function revealCard(page: Page, word: string) {
+  return page.locator('[data-testid^="reveal-card-"]', { hasText: word });
 }
 
 test('two players play a full round and see each other’s answers', async ({ browser }) => {
@@ -17,6 +21,9 @@ test('two players play a full round and see each other’s answers', async ({ br
   const andreaContext = await browser.newContext();
   const alan = await alanContext.newPage();
   const andrea = await andreaContext.newPage();
+  const cspViolations: string[] = [];
+  watchCsp(alan, cspViolations);
+  watchCsp(andrea, cspViolations);
 
   // Alan creates a room and shares the link.
   await alan.goto('/');
@@ -49,19 +56,12 @@ test('two players play a full round and see each other’s answers', async ({ br
   await alan.getByTestId('answer-input').press('Enter');
   await andrea.getByTestId('answer-input').fill('mesa');
 
-  const alanId = await playerIdOf(alan);
-  const andreaId = await playerIdOf(andrea);
-
   for (const page of [alan, andrea]) {
     await expect(page.getByTestId('phase')).toHaveAttribute('data-phase', 'REVEAL', {
       timeout: 10_000,
     });
-    const alanCard = page.getByTestId(`reveal-card-${alanId}`);
-    const andreaCard = page.getByTestId(`reveal-card-${andreaId}`);
-    await expect(alanCard).toHaveAttribute('data-valid', 'true');
-    await expect(alanCard).toContainText('ñandú');
-    await expect(andreaCard).toHaveAttribute('data-valid', 'false');
-    await expect(andreaCard).toContainText('mesa');
+    await expect(revealCard(page, 'ñandú')).toHaveAttribute('data-valid', 'true');
+    await expect(revealCard(page, 'mesa')).toHaveAttribute('data-valid', 'false');
   }
 
   // Both ask for another round and a new picking phase starts.
@@ -71,6 +71,12 @@ test('two players play a full round and see each other’s answers', async ({ br
     await expect(page.getByTestId('phase')).toHaveAttribute('data-phase', 'PICKING');
   }
 
+  // The secret player id from localStorage must never be shown to the opponent.
+  const alanSecret = await alan.evaluate(() => localStorage.getItem('qwg.player') ?? '');
+  const alanId = (JSON.parse(alanSecret) as { playerId: string }).playerId;
+  expect(await andrea.content()).not.toContain(alanId);
+
+  expect(cspViolations).toEqual([]);
   await alanContext.close();
   await andreaContext.close();
 });

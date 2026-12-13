@@ -43,6 +43,9 @@ from `node_modules`.
 | `CORS_ORIGIN`             | `http://localhost:5173` | Allowed client origin(s), comma-separated. `*` allows any (not for prod). |
 | `ROOM_TTL_MINUTES`        | `30`                    | Rooms with nobody connected for this long are deleted.                    |
 | `RECONNECT_GRACE_SECONDS` | `30`                    | How long a disconnected player's seat is kept before it is released.      |
+| `TRUSTED_PROXY_HOPS`      | `1`                     | Proxies that append to `X-Forwarded-For` (0 = use the socket address).    |
+| `MAX_CONNECTIONS_PER_IP`  | `20`                    | Simultaneous sockets allowed from one IP.                                 |
+| `MAX_ROOMS`               | `5000`                  | Global cap on active rooms (bounds memory use).                           |
 | `NODE_ENV`                | `development`           | `development`, `production` or `test`.                                    |
 
 `CORS_ORIGIN` is enforced both for HTTP CORS headers and for the `Origin` of
@@ -71,8 +74,16 @@ Socket.IO connections (including WebSocket upgrades). Clients that send no
   `PICKING` when both players are connected again.
 - `time:ping` acks with the server's epoch ms for clock-offset estimation.
 - Limits: ~20 events per second per socket (`RATE_LIMITED`), at most 10 active
-  rooms created per IP (`TOO_MANY_ROOMS`). The IP is the first hop of
-  `X-Forwarded-For` when present (Render and Fly sit behind proxies).
+  rooms created per IP and `MAX_ROOMS` in total (`TOO_MANY_ROOMS`), and at most
+  `MAX_CONNECTIONS_PER_IP` open sockets per IP (handshake rejected with
+  `TOO_MANY_CONNECTIONS`).
+- Client IP: Render and Fly append the address they saw to `X-Forwarded-For`,
+  so the server takes the entry `TRUSTED_PROXY_HOPS` from the **right**.
+  Entries further left are written by the client and are ignored, because
+  trusting them lets anyone bypass the per-IP limits.
+- Player identity: the handshake `playerId` is a secret bearer id. Views only
+  contain a random per-room public id for each seat, so an opponent never
+  learns the secret and cannot take over another player's seat.
 - On `SIGTERM`/`SIGINT` the server closes all sockets and the HTTP server, then
   exits (forced after 10 s).
 
