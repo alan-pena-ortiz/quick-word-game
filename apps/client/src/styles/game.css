@@ -194,6 +194,22 @@
   animation: pop 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
 
+/* Placeholder shown during the countdown instead of the letter. */
+.big-letter--mystery {
+  color: var(--text-soft);
+  opacity: 0.85;
+  animation: mystery-wobble 1s ease-in-out infinite;
+}
+
+@keyframes mystery-wobble {
+  25% {
+    transform: rotate(-6deg) scale(1.04);
+  }
+  75% {
+    transform: rotate(6deg) scale(1.04);
+  }
+}
+
 .countdown {
   position: relative;
 }
@@ -501,5 +517,9 @@
 
   .letter-key--picked {
     transform: none;
+  }
+
+  .big-letter--mystery {
+    animation: none;
   }
 }

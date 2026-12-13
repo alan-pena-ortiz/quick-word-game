@@ -74,6 +74,9 @@ export const strings = {
 
   countdown: {
     yourLetter: 'Tu letra es',
+    mysteryLabel: '¡Tu letra aparecerá aquí!',
+    mysteryLetter: '?',
+    mysteryAria: 'Tu letra se revela cuando acabe la cuenta regresiva',
     getReady: '¡Prepárate!',
     tapToFocus: 'Toca aquí para tener el teclado listo',
   },

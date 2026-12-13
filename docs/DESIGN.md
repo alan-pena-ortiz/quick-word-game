@@ -61,7 +61,7 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 2. **Home:** greeting with the name (✏️ icon to edit it) and a **"Create room"** button.
 3. **Waiting room:** room link, **"Share"** and **"Copy link"** buttons, and a "Waiting for your friend…" indicator.
 4. **Pick a letter:** 27-letter keyboard. Text: "Pick the letter for _Andrea_". 5 s bar. The chosen letter is highlighted while waiting for the other player.
-5. **3-2-1 countdown:** the received letter is shown large.
+5. **3-2-1 countdown:** the received letter stays a mystery: a big "?" and "¡Tu letra aparecerá aquí!" take its place. The letter appears exactly when the countdown reaches 0, using the synced clock, so it does not wait for the server's `ANSWERING` update. The server still sends the letter at `COUNTDOWN` so it is on the phone in time; hiding it is a presentation choice, not a secret.
 6. **Type (3 s):** big letter, focused input, countdown ring.
 7. **Reveal:** two cards with each player's word, ✅/❌, and "_Alan_ chose **K** for _Andrea_".
 8. **Between rounds:** **"Play again"** button with the state "Waiting for _Andrea_…".
