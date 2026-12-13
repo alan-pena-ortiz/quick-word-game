@@ -70,6 +70,10 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
         if (errorCode === 'ROOM_FULL' || errorCode === 'ROOM_NOT_FOUND') {
           setRoomProblem(errorCode);
           applyView(null);
+        } else if (errorCode === 'INVALID_PAYLOAD') {
+          // A malformed code can never match a room.
+          setRoomProblem('ROOM_NOT_FOUND');
+          applyView(null);
         } else if (errorCode === 'RATE_LIMITED') {
           // Too many wrong codes: say so, and do not leave the page loading forever.
           pushToast(errorMessage(response.error));

@@ -137,7 +137,7 @@ describe('App + GameProvider', () => {
 
   it('shows the room-full screen', async () => {
     localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify({ playerId: 'p1', name: 'Alan' }));
-    renderApp('/s/fullroom');
+    renderApp('/s/fu22rm');
     const socket = lastSocket();
     socket.respond = (event) =>
       event === 'room:join' ? { ok: false, error: { code: 'ROOM_FULL' } } : undefined;
@@ -179,6 +179,29 @@ describe('App + GameProvider', () => {
     expect(screen.getByTestId('toast').textContent).toContain('Más despacio');
   });
 
+  it('shows "room not found" at once for an old 8-character link, without joining', async () => {
+    localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify({ playerId: 'p1', name: 'Alan' }));
+    renderApp('/s/abcdefgh');
+    const socket = lastSocket();
+    await act(async () => {
+      socket.serverConnect();
+    });
+    expect(screen.getByTestId('room-not-found')).toBeTruthy();
+    expect(socket.eventsNamed('room:join')).toHaveLength(0);
+  });
+
+  it('stops loading when the server rejects the code as malformed', async () => {
+    localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify({ playerId: 'p1', name: 'Alan' }));
+    renderApp('/s/k7m2qx');
+    const socket = lastSocket();
+    socket.respond = (event) =>
+      event === 'room:join' ? { ok: false, error: { code: 'INVALID_PAYLOAD' } } : undefined;
+    await act(async () => {
+      socket.serverConnect();
+    });
+    expect(screen.getByTestId('room-not-found')).toBeTruthy();
+  });
+
   it('shows toasts for cancelled rounds and errors', async () => {
     localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify({ playerId: 'p1', name: 'Alan' }));
     renderApp('/');
@@ -198,7 +221,7 @@ describe('App + GameProvider', () => {
     renderApp('/');
     const socket = lastSocket();
     const view = makeView({
-      code: 'newroom1',
+      code: 'n3wrm2',
       you: 'p1',
       players: [
         { playerId: 'p1', name: 'Alan', bot: false, connected: true, reconnectDeadline: null },
@@ -221,7 +244,7 @@ describe('App + GameProvider', () => {
       writeSeconds: 3,
     });
     expect(socket.eventsNamed('room:leave')).toHaveLength(0);
-    expect(screen.getByTestId('room-link').textContent).toContain('/s/newroom1');
+    expect(screen.getByTestId('room-link').textContent).toContain('/s/n3wrm2');
 
     fireEvent.click(screen.getByTestId('rename-button'));
     fireEvent.change(screen.getAllByTestId('name-input')[0]!, { target: { value: 'Alancito' } });

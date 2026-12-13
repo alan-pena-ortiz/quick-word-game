@@ -9,6 +9,12 @@ export const strings = {
   tagline:
     'Elige una letra para tu amigo. Tienes unos segundos para escribir una palabra. ¡Ríanse!',
 
+  sound: {
+    on: 'Sonido activado',
+    off: 'Sonido desactivado',
+    onIcon: '🔊',
+    offIcon: '🔇',
+  },
   name: {
     welcomeTitle: '¡Hola! ¿Cómo te llamas?',
     invitedTitle: '¡Te invitaron a jugar!',
@@ -164,7 +170,7 @@ export const strings = {
     chose: (chooser: string, letter: Letter, receiver: string) =>
       `${chooser} eligió ${letter} para ${receiver}`,
     randomLetter: (chooser: string) => `(${chooser} no eligió, así que fue al azar)`,
-    bastaMeta: (letter: Letter, topic: string) => `Letra ${letter} · Tema: ${topic}`,
+    bastaLetter: (letter: Letter) => `Letra ${letter} · Tema`,
     playAgain: 'Otra ronda',
     waitingFor: (name: string) => `Esperando a ${name}…`,
     opponentReady: (name: string) => `¡${name} quiere otra ronda!`,

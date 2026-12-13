@@ -353,10 +353,12 @@ describe('Basta mode', () => {
     expect(view(h, A).topic).toBe(BASTA_TOPICS[BASTA_TOPICS.length - 1]);
   });
 
-  it('has 100 distinct topics', () => {
-    expect(BASTA_TOPICS).toHaveLength(100);
-    expect(new Set(BASTA_TOPICS).size).toBe(100);
+  it('has 78 distinct topics', () => {
+    expect(BASTA_TOPICS).toHaveLength(78);
+    expect(new Set(BASTA_TOPICS).size).toBe(78);
     expect(BASTA_TOPICS).toContain('Comida mexicana');
+    expect(BASTA_TOPICS).toContain('Personajes de Nickelodeon');
+    for (const topic of BASTA_TOPICS) expect(topic).toBe(topic.trim());
   });
 
   it('hides the topic outside a round', () => {
@@ -396,5 +398,59 @@ describe('Basta mode', () => {
     expect(second.round).toBe(2);
     expect(second.yourLetter).not.toBe(first.yourLetter);
     expect(second.topic).not.toBe(first.topic);
+  });
+
+  /** Lets a Basta round end by time and starts the next one. */
+  function nextBastaRound(h: Harness): void {
+    h.time.advance(3000 + 3000 + 700 + 1);
+    expect(h.room.currentPhase).toBe('REVEAL');
+    h.room.ready(A);
+    h.room.ready(B);
+  }
+
+  it('never repeats a topic within a match, sudden death included', () => {
+    // A constant random source would pick the same topic every time without the rule.
+    const h = setupBasta(() => 0.37);
+    const seen: (string | null)[] = [];
+    // 3 time-up rounds lead to sudden death; keep playing a while in it.
+    for (let round = 1; round <= 12; round += 1) {
+      seen.push(view(h, A).topic);
+      if (round === 4) expect(view(h, A).match?.suddenDeath).toBe(true);
+      nextBastaRound(h);
+    }
+    expect(new Set(seen).size).toBe(12);
+  });
+
+  it('allows the topics again in a new match', () => {
+    const h = setupBasta(() => 0);
+    const first = view(h, A).topic;
+    // A wins three rounds: the match ends 3-0.
+    for (let round = 1; round <= 3; round += 1) {
+      if (round > 1) expect(view(h, A).topic).not.toBe(first);
+      h.time.advance(3000);
+      h.room.submitAnswer(A, 'Ardilla');
+      if (round < 3) {
+        h.room.ready(A);
+        h.room.ready(B);
+      }
+    }
+    expect(view(h, A).match?.finished).toBe(true);
+    h.room.ready(A);
+    h.room.ready(B);
+    expect(view(h, A).match?.roundsPlayed).toBe(0);
+    expect(view(h, A).topic).toBe(first);
+  });
+
+  it('starts over once every topic was used', () => {
+    const h = setup({ mode: 'basta', rounds: null }, () => 0);
+    h.room.join(A, 'Alan');
+    h.room.join(B, 'Andrea');
+    const seen: (string | null)[] = [];
+    for (let round = 1; round <= BASTA_TOPICS.length; round += 1) {
+      seen.push(view(h, A).topic);
+      nextBastaRound(h);
+    }
+    expect(new Set(seen).size).toBe(BASTA_TOPICS.length);
+    expect(view(h, A).topic).toBe(BASTA_TOPICS[0]);
   });
 });

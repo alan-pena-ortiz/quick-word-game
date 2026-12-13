@@ -362,7 +362,7 @@ describe('reveal with a match', () => {
       }),
     );
     expect(screen.getByTestId('reveal-topic').textContent).toBe(
-      strings.reveal.bastaMeta('K', 'Animales'),
+      strings.reveal.bastaLetter('K') + 'Animales',
     );
     expect(document.body.textContent).not.toContain('eligió');
     expect(document.body.textContent).not.toContain('al azar');

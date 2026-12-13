@@ -3,6 +3,7 @@ import {
   ANSWER_GRACE_MS,
   ANSWER_MS,
   BASTA_ALPHABET,
+  BASTA_TOPICS,
   COUNTDOWN_SECONDS,
   MAX_PLAYERS,
   PICK_SECONDS,
@@ -217,6 +218,8 @@ export class GameRoom {
   private botTimers = new Set<TimerHandle>();
   /** Basta topic of the current round. */
   private topic: string | null = null;
+  /** Basta topics already drawn in this match; they do not come up again. */
+  private usedTopics = new Set<string>();
   /** Match points per secret player id (only for rooms with a round limit). */
   private scores = new Map<string, number>();
   private roundsPlayed = 0;
@@ -578,7 +581,11 @@ export class GameRoom {
       for (const player of this.players) {
         this.picks.set(player.playerId, { letter, random: true });
       }
-      this.topic = randomTopic(this.random);
+      // Every topic comes up at most once per match (sudden death included),
+      // until all of them were used.
+      if (this.usedTopics.size >= BASTA_TOPICS.length) this.usedTopics.clear();
+      this.topic = randomTopic(this.random, this.usedTopics);
+      this.usedTopics.add(this.topic);
       this.startCountdown();
       return;
     }
@@ -676,6 +683,7 @@ export class GameRoom {
 
   private resetMatch(): void {
     this.scores.clear();
+    this.usedTopics.clear();
     this.roundsPlayed = 0;
     this.matchWinner = null;
     this.round = 0;

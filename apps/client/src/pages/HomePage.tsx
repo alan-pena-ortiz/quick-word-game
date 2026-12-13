@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { CreateOptionsForm } from '../components/CreateOptions';
 import { JoinByCode } from '../components/JoinByCode';
 import { TopBar } from '../components/TopBar';
+import { VersionFooter } from '../components/VersionFooter';
 import { useGame } from '../game/GameContext';
 import { useServerHealth } from '../hooks/useServerHealth';
 import { loadCreateOptions, saveCreateOptions, type CreateOptions } from '../lib/createOptions';
@@ -106,6 +107,7 @@ export function HomePage() {
         />
         <p className="footnote">{strings.home.privacy}</p>
       </main>
+      <VersionFooter />
     </div>
   );
 }

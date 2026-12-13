@@ -1,5 +1,5 @@
 import type { RoomView } from '@qwg/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ConnectingScreen } from '../components/ConnectingScreen';
 import { MatchInfo } from '../components/MatchInfo';
@@ -8,9 +8,11 @@ import { RoundScreen } from '../components/RoundScreen';
 import { RoomFullScreen, RoomNotFoundScreen } from '../components/SpecialScreens';
 import { StatusBanners } from '../components/StatusBanners';
 import { TopBar } from '../components/TopBar';
+import { VersionFooter } from '../components/VersionFooter';
 import { WaitingRoom } from '../components/WaitingRoom';
 import { useGame } from '../game/GameContext';
 import { loadCreateOptions } from '../lib/createOptions';
+import { isRoomCode } from '../lib/roomCode';
 
 /** Renders the screen for the current phase. Pure function of the view. */
 export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => void }) {
@@ -33,6 +35,18 @@ export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => 
           <RevealScreen view={view} onReady={ready} onLeave={onLeave} />
         )}
       </main>
+      {/* Nothing should distract from a round in progress. */}
+      {!inRound && <VersionFooter />}
+    </div>
+  );
+}
+
+/** Scrolling page frame for the screens shown before the room state arrives. */
+function Shell({ children }: { children: ReactNode }) {
+  return (
+    <div className="app-shell">
+      {children}
+      <VersionFooter />
     </div>
   );
 }
@@ -40,13 +54,16 @@ export function PhaseScreen({ view, onLeave }: { view: RoomView; onLeave: () => 
 export function RoomPage() {
   // Room codes are lowercase on the server; accept links typed in any case.
   const code = (useParams().code ?? '').toLowerCase();
+  // Links from before codes became 6 characters (or mistyped ones) can never
+  // match a room: say so at once instead of waiting on the server.
+  const validCode = isRoomCode(code);
   const { status, view, roomProblem, joinRoom, leaveRoom, createRoom } = useGame();
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    if (code) joinRoom(code);
-  }, [code, joinRoom]);
+    if (validCode) joinRoom(code);
+  }, [code, validCode, joinRoom]);
 
   const goHome = () => {
     leaveRoom();
@@ -62,24 +79,32 @@ export function RoomPage() {
 
   if (roomProblem === 'ROOM_FULL') {
     return (
-      <RoomFullScreen
-        creating={creating}
-        onCreateRoom={() => void createOwnRoom()}
-        onGoHome={goHome}
-      />
+      <Shell>
+        <RoomFullScreen
+          creating={creating}
+          onCreateRoom={() => void createOwnRoom()}
+          onGoHome={goHome}
+        />
+      </Shell>
     );
   }
-  if (roomProblem === 'ROOM_NOT_FOUND') {
+  if (!validCode || roomProblem === 'ROOM_NOT_FOUND') {
     return (
-      <RoomNotFoundScreen
-        creating={creating}
-        onCreateRoom={() => void createOwnRoom()}
-        onGoHome={goHome}
-      />
+      <Shell>
+        <RoomNotFoundScreen
+          creating={creating}
+          onCreateRoom={() => void createOwnRoom()}
+          onGoHome={goHome}
+        />
+      </Shell>
     );
   }
   if (!view || view.code !== code) {
-    return <ConnectingScreen reconnecting={status === 'reconnecting'} />;
+    return (
+      <Shell>
+        <ConnectingScreen reconnecting={status === 'reconnecting'} />
+      </Shell>
+    );
   }
   return <PhaseScreen view={view} onLeave={goHome} />;
 }
