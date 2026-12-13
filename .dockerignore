@@ -1,0 +1,21 @@
+# Keep the build context small; the server image only needs manifests,
+# packages/shared and apps/server (see apps/server/Dockerfile).
+**/node_modules
+**/dist
+**/dev-dist
+**/coverage
+.git
+.github
+docs
+e2e
+playwright-report
+test-results
+**/.env
+**/.env.*
+**/*.log
+.DS_Store
+.vercel
+
+# Only the client's manifest is needed (pnpm workspace consistency).
+apps/client/*
+!apps/client/package.json

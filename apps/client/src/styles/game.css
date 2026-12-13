@@ -1,0 +1,505 @@
+/* ---------- Waiting room ---------- */
+
+.waiting {
+  flex: 1;
+  justify-content: center;
+  text-align: center;
+}
+
+.room-link {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.3);
+  font-size: 1.05rem;
+  font-weight: 500;
+  word-break: break-all;
+  user-select: all;
+}
+
+.copy-feedback {
+  min-height: 1.4em;
+  margin: 0;
+  font-weight: 600;
+  color: var(--teal);
+}
+
+.waiting__dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+
+.pulse-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--teal);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    transform: scale(1.6);
+    opacity: 0.5;
+  }
+}
+
+/* ---------- Round (picking / countdown / answering) ---------- */
+
+.app-shell--round {
+  overflow: hidden;
+}
+
+.round {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.round__panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  min-height: 0;
+}
+
+.round--countdown .round__panel,
+.round--answering .round__panel {
+  flex: 1;
+  justify-content: center;
+}
+
+.round--picking .round__panel {
+  flex: 1;
+  justify-content: center;
+  gap: 18px;
+  overflow-y: auto;
+}
+
+.picking .title {
+  padding-top: 8px;
+}
+
+.progress {
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+
+.progress__fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--teal), var(--yellow), var(--pink));
+  transform-origin: left center;
+  transition: transform 0.1s linear;
+}
+
+.picking__status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 1.05rem;
+  font-weight: 500;
+}
+
+.picking__status p {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.picking__status .is-done {
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.letter-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.letter-key {
+  aspect-ratio: 1;
+  min-height: 44px;
+  min-width: 0;
+  border: 0;
+  border-radius: 14px;
+  background: #ffffff;
+  color: var(--bg);
+  font-size: clamp(1.3rem, 6vw, 1.9rem);
+  font-weight: 700;
+  box-shadow: 0 4px 0 #b9acef;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 0.1s ease,
+    background 0.15s ease;
+}
+
+.letter-key:nth-child(4n + 1) {
+  box-shadow: 0 4px 0 var(--purple);
+}
+
+.letter-key:nth-child(4n + 2) {
+  box-shadow: 0 4px 0 var(--pink);
+}
+
+.letter-key:nth-child(4n + 3) {
+  box-shadow: 0 4px 0 var(--teal);
+}
+
+.letter-key:nth-child(4n) {
+  box-shadow: 0 4px 0 var(--yellow);
+}
+
+.letter-key:active:not(:disabled) {
+  transform: translateY(3px);
+}
+
+.letter-key--picked {
+  opacity: 1;
+  background: var(--yellow);
+  transform: scale(1.12) rotate(-6deg);
+  box-shadow: 0 0 0 4px var(--text);
+  animation: pop 0.3s ease-out;
+}
+
+.big-letter {
+  font-size: clamp(7rem, calc(var(--app-height) * 0.42), 26rem);
+  font-weight: 700;
+  /* Room above the cap height for the tilde of Ñ. */
+  line-height: 1.12;
+  color: var(--yellow);
+  text-shadow:
+    0 8px 0 var(--pink),
+    0 18px 40px rgba(0, 0, 0, 0.4);
+}
+
+.big-letter--dim {
+  font-size: clamp(6rem, calc(var(--app-height) * 0.34), 22rem);
+}
+
+.big-letter--pop {
+  animation: pop 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.countdown {
+  position: relative;
+}
+
+.countdown__label {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.countdown__number {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: var(--pink);
+  color: var(--text);
+  font-size: 3.6rem;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+  animation: punch 0.9s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.countdown__hint {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--text-soft);
+}
+
+@keyframes punch {
+  0% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+  35% {
+    transform: scale(0.9);
+    opacity: 1;
+  }
+  55% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+.ring {
+  position: relative;
+  width: 76px;
+  height: 76px;
+}
+
+.ring svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ring__track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.18);
+  stroke-width: 6;
+}
+
+.ring__fill {
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.05s linear;
+}
+
+.ring__label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+
+/* ---------- Answer input ---------- */
+
+.answer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+/* Kept in the DOM (and focusable from a tap handler) but out of sight. */
+.answer-form--hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.answer-form__row {
+  display: flex;
+  gap: 8px;
+}
+
+.answer-input {
+  flex: 1;
+  min-height: 64px;
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+.answer-send {
+  flex: none;
+  width: 64px;
+  min-height: 64px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  font-size: 1.8rem;
+}
+
+.answer-feedback {
+  min-height: 1.5em;
+  margin: 0;
+  text-align: center;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.answer-feedback--valid {
+  color: var(--teal);
+}
+
+.answer-feedback--invalid {
+  color: #ffb3c3;
+}
+
+/* ---------- Reveal ---------- */
+
+.reveal {
+  position: relative;
+  padding-top: 8px;
+  text-align: center;
+}
+
+.reveal__cheer {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--yellow);
+}
+
+.reveal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  border-width: 3px;
+  animation: card-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.reveal-card--valid {
+  border-color: var(--teal);
+}
+
+.reveal-card--invalid {
+  border-color: var(--pink);
+}
+
+.reveal-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.reveal-card__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--purple);
+  font-size: 0.85rem;
+}
+
+.reveal-card__mark {
+  font-size: 1.8rem;
+}
+
+.reveal-card__word {
+  margin: 0;
+  font-size: clamp(1.8rem, 8vw, 2.6rem);
+  font-weight: 700;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.reveal-card__word--empty {
+  color: var(--text-soft);
+  font-style: italic;
+  font-weight: 500;
+}
+
+.reveal-card__meta,
+.reveal-card__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.reveal-card__note {
+  font-size: 0.95rem;
+}
+
+.letter-chip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--yellow);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.reveal__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.reveal__status {
+  min-height: 1.4em;
+  margin: 0;
+  font-weight: 500;
+  color: var(--text-soft);
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.92);
+  }
+}
+
+/* ---------- Confetti ---------- */
+
+.confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.confetti__piece {
+  position: absolute;
+  top: -24px;
+  border-radius: 3px;
+  opacity: 0;
+  animation-name: confetti-fall;
+  animation-timing-function: cubic-bezier(0.3, 0.6, 0.6, 1);
+  animation-fill-mode: forwards;
+}
+
+@keyframes confetti-fall {
+  0% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  100% {
+    opacity: 0.9;
+    translate: 30px calc(var(--app-height) + 40px);
+    rotate: 540deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confetti {
+    display: none;
+  }
+
+  .letter-key--picked {
+    transform: none;
+  }
+}

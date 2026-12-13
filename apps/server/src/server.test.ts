@@ -1,0 +1,296 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { io as connect } from 'socket.io-client';
+import type { Socket as ClientSocket } from 'socket.io-client';
+import type {
+  ClientToServerEvents,
+  ErrorPayload,
+  RoomView,
+  ServerToClientEvents,
+} from '@qwg/shared';
+import type { Config } from './config';
+import { silentLogger } from './net/handlers';
+import { createGameServer } from './server';
+import type { RunningGameServer } from './server';
+
+type Client = ClientSocket<ServerToClientEvents, ClientToServerEvents>;
+type AckResult<T> = { ok: true; data: T } | { ok: false; error: ErrorPayload };
+
+const config: Config = {
+  port: 0,
+  corsOrigins: ['http://localhost:5173'],
+  roomTtlMs: 30 * 60_000,
+  reconnectGraceMs: 2000,
+  nodeEnv: 'test',
+};
+
+let server: RunningGameServer;
+let url: string;
+const clients: Client[] = [];
+
+beforeAll(async () => {
+  server = createGameServer({
+    config,
+    logger: silentLogger,
+    // Short timers so the full round runs in well under a second.
+    roomOptions: { timings: { pickMs: 2000, countdownMs: 150, answerMs: 300, answerGraceMs: 100 } },
+    maxRoomsPerIp: 3,
+  });
+  const port = await server.listen(0);
+  url = `http://127.0.0.1:${port}`;
+});
+
+afterEach(() => {
+  for (const client of clients.splice(0)) client.disconnect();
+});
+
+afterAll(async () => {
+  await server.close();
+});
+
+/** Connects a client and records every room:state it receives. */
+function client(
+  playerId: string = randomUUID(),
+  name = 'Player',
+  extra: { headers?: Record<string, string> } = {},
+) {
+  const socket: Client = connect(url, {
+    auth: { playerId, name },
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false,
+    extraHeaders: extra.headers,
+  });
+  clients.push(socket);
+  const states: RoomView[] = [];
+  const cancels: string[] = [];
+  socket.on('room:state', (view) => states.push(view));
+  socket.on('round:cancelled', ({ reason }) => cancels.push(reason));
+
+  function waitFor(predicate: (view: RoomView) => boolean, timeoutMs = 3000): Promise<RoomView> {
+    const found = states.find(predicate);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        socket.off('room:state', listener);
+        reject(new Error(`Timed out; last phase: ${states.at(-1)?.phase}`));
+      }, timeoutMs);
+      const listener = (view: RoomView) => {
+        if (!predicate(view)) return;
+        clearTimeout(timer);
+        socket.off('room:state', listener);
+        resolve(view);
+      };
+      socket.on('room:state', listener);
+    });
+  }
+
+  function emit<T>(event: keyof ClientToServerEvents, payload: unknown): Promise<AckResult<T>> {
+    return new Promise((resolve) => {
+      (socket.emit as (e: string, p: unknown, ack: (r: AckResult<T>) => void) => void)(
+        event,
+        payload,
+        resolve,
+      );
+    });
+  }
+
+  return { socket, playerId, states, cancels, waitFor, emit };
+}
+
+function connected(socket: Client): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (socket.connected) return resolve();
+    socket.once('connect', () => resolve());
+    socket.once('connect_error', reject);
+  });
+}
+
+describe('HTTP', () => {
+  it('GET /health returns ok with CORS for the allowed origin', async () => {
+    const res = await fetch(`${url}/health`, { headers: { Origin: 'http://localhost:5173' } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'ok' });
+    expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+  });
+
+  it('does not send CORS headers to other origins', async () => {
+    const res = await fetch(`${url}/health`, { headers: { Origin: 'https://evil.example' } });
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('unknown paths return 404', async () => {
+    const res = await fetch(`${url}/nope`);
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('Socket.IO', () => {
+  it('rejects a handshake without a valid UUID', async () => {
+    const bad = client('not-a-uuid');
+    await expect(connected(bad.socket)).rejects.toThrow('INVALID_AUTH');
+  });
+
+  it('rejects connections from a disallowed Origin', async () => {
+    const bad = client(randomUUID(), 'Eve', { headers: { Origin: 'https://evil.example' } });
+    await expect(connected(bad.socket)).rejects.toBeTruthy();
+  });
+
+  it('answers time:ping with the server clock', async () => {
+    const a = client();
+    await connected(a.socket);
+    const before = Date.now();
+    const serverNow = await a.socket.emitWithAck('time:ping', { clientSentAt: before });
+    expect(serverNow).toBeGreaterThanOrEqual(before);
+    expect(serverNow).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('plays a full round between two clients', async () => {
+    const a = client(randomUUID(), 'Alan');
+    const b = client(randomUUID(), 'Andrea');
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+
+    const created = await a.emit<RoomView>('room:create', { name: 'Alan' });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.data.phase).toBe('WAITING_PLAYERS');
+    const code = created.data.code;
+
+    const joined = await b.emit<RoomView>('room:join', { code: code.toUpperCase(), name: 'Alan' });
+    expect(joined.ok).toBe(true);
+    if (!joined.ok) return;
+    expect(joined.data.phase).toBe('PICKING');
+    expect(joined.data.players.map((p) => p.name)).toEqual(['Alan', 'Alan (2)']);
+    await a.waitFor((v) => v.phase === 'PICKING');
+
+    // Third player is turned away.
+    const c = client(randomUUID(), 'Carla');
+    const full = await c.emit<RoomView>('room:join', { code, name: 'Carla' });
+    expect(full).toMatchObject({ ok: false, error: { code: 'ROOM_FULL' } });
+
+    // Wrong phase and invalid payloads are rejected.
+    expect(await a.emit('round:answer', { text: 'x' })).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PHASE' },
+    });
+    expect(await a.emit('round:pickLetter', { letter: 'ZZ' })).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PAYLOAD' },
+    });
+
+    expect(await a.emit('round:pickLetter', { letter: 'K' })).toEqual({ ok: true, data: null });
+    const bWhilePicking = await b.waitFor((v) => v.picking?.opponentPicked === true);
+    expect(bWhilePicking.yourLetter).toBeNull();
+    expect(await b.emit('round:pickLetter', { letter: 'Ñ' })).toEqual({ ok: true, data: null });
+
+    const countdown = await a.waitFor((v) => v.phase === 'COUNTDOWN');
+    expect(countdown.yourLetter).toBe('Ñ');
+    expect(countdown.answering?.answerEndsAt).toBe(
+      (countdown.answering?.answerStartsAt ?? 0) + 300,
+    );
+
+    await Promise.all([
+      a.waitFor((v) => v.phase === 'ANSWERING'),
+      b.waitFor((v) => v.phase === 'ANSWERING'),
+    ]);
+    expect(await a.emit('round:answer', { text: 'ñandú' })).toEqual({ ok: true, data: null });
+    const bAfterA = await b.waitFor((v) => v.answering?.opponentAnswered === true);
+    expect(JSON.stringify(bAfterA)).not.toContain('ñandú');
+    expect(await b.emit('round:answer', { text: 'Mesa' })).toEqual({ ok: true, data: null });
+
+    const reveal = await a.waitFor((v) => v.phase === 'REVEAL');
+    expect(reveal.reveal).toEqual([
+      {
+        playerId: a.playerId,
+        text: 'ñandú',
+        valid: true,
+        letter: 'Ñ',
+        chosenBy: b.playerId,
+        randomLetter: false,
+      },
+      {
+        playerId: b.playerId,
+        text: 'Mesa',
+        valid: false,
+        letter: 'K',
+        chosenBy: a.playerId,
+        randomLetter: false,
+      },
+    ]);
+    await b.waitFor((v) => v.phase === 'REVEAL');
+
+    // Play again.
+    await a.emit('round:ready', {});
+    await b.waitFor((v) => v.phase === 'READY_CHECK' && v.ready.includes(a.playerId));
+    await b.emit('round:ready', {});
+    const next = await a.waitFor((v) => v.phase === 'PICKING' && v.round === 2);
+    expect(next.reveal).toBeNull();
+
+    // Reload: B's socket drops mid-round; a new socket with the same id reclaims the seat.
+    b.socket.disconnect();
+    await a.waitFor((v) => v.phase === 'WAITING_PLAYERS' && v.players[1]?.connected === false);
+    expect(a.cancels).toContain('PLAYER_DISCONNECTED');
+    const b2 = client(b.playerId, 'Alan');
+    await connected(b2.socket);
+    const resumed = await b2.waitFor((v) => v.phase === 'PICKING');
+    expect(resumed.you).toBe(b.playerId);
+    expect(resumed.round).toBe(2);
+    await a.waitFor((v) => v.phase === 'PICKING' && v.players.every((p) => p.connected));
+
+    // Leaving frees the seat.
+    expect(await b2.emit('room:leave', {})).toEqual({ ok: true, data: null });
+    const alone = await a.waitFor((v) => v.players.length === 1);
+    expect(alone.phase).toBe('WAITING_PLAYERS');
+    expect(a.cancels).toContain('PLAYER_LEFT');
+  });
+
+  it('reports ROOM_NOT_FOUND, INVALID_NAME and NOT_IN_ROOM', async () => {
+    const a = client();
+    await connected(a.socket);
+    expect(await a.emit('room:join', { code: 'abcdefgh', name: 'Alan' })).toMatchObject({
+      ok: false,
+      error: { code: 'ROOM_NOT_FOUND' },
+    });
+    expect(await a.emit('room:join', { code: 'short', name: 'Alan' })).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PAYLOAD' },
+    });
+    expect(await a.emit('room:create', { name: 'x' })).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_NAME' },
+    });
+    expect(await a.emit('round:ready', {})).toMatchObject({
+      ok: false,
+      error: { code: 'NOT_IN_ROOM' },
+    });
+  });
+
+  it('limits active rooms per IP using the first X-Forwarded-For hop', async () => {
+    const headers = { 'X-Forwarded-For': '203.0.113.7, 10.0.0.1' };
+    const results: AckResult<RoomView>[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      // Different players so creating a room does not just replace the previous one.
+      const c = client(randomUUID(), 'Alan', { headers });
+      await connected(c.socket);
+      results.push(await c.emit<RoomView>('room:create', { name: 'Alan' }));
+    }
+    expect(results.slice(0, 3).every((r) => r.ok)).toBe(true);
+    expect(results[3]).toMatchObject({ ok: false, error: { code: 'TOO_MANY_ROOMS' } });
+
+    const other = client(randomUUID(), 'Bea', { headers: { 'X-Forwarded-For': '198.51.100.1' } });
+    await connected(other.socket);
+    expect((await other.emit('room:create', { name: 'Bea' })).ok).toBe(true);
+  });
+
+  it('rate limits a socket that floods events', async () => {
+    const a = client();
+    await connected(a.socket);
+    const responses = await Promise.all(
+      Array.from({ length: 30 }, () => a.emit('round:ready', {})),
+    );
+    const limited = responses.filter((r) => !r.ok && r.error.code === 'RATE_LIMITED');
+    // 20 events per second are allowed; the rest of the burst is rejected.
+    expect(limited.length).toBeGreaterThanOrEqual(1);
+    expect(responses.length - limited.length).toBeLessThanOrEqual(20 * 2);
+  });
+});

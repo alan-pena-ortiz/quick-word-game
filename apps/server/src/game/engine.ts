@@ -1,0 +1,614 @@
+import {
+  ANSWER_GRACE_MS,
+  ANSWER_MS,
+  COUNTDOWN_SECONDS,
+  MAX_PLAYERS,
+  PICK_SECONDS,
+  firstLetterValidator,
+  isLetter,
+  isValidName,
+  normalizeAnswer,
+  normalizeName,
+  randomLetter,
+} from '@qwg/shared';
+import type {
+  AnswerView,
+  CancelReason,
+  ErrorCode,
+  Letter,
+  Phase,
+  PlayerView,
+  RoomView,
+  WordValidator,
+} from '@qwg/shared';
+
+// ---------------------------------------------------------------------------
+// Injectable dependencies
+// ---------------------------------------------------------------------------
+
+export interface Clock {
+  /** Current epoch time in milliseconds. */
+  now(): number;
+}
+
+export type TimerHandle = unknown;
+
+export interface Scheduler {
+  setTimeout(callback: () => void, delayMs: number): TimerHandle;
+  clearTimeout(handle: TimerHandle): void;
+}
+
+export const systemClock: Clock = { now: () => Date.now() };
+
+export const systemScheduler: Scheduler = {
+  setTimeout: (callback, delayMs) => {
+    const handle = setTimeout(callback, delayMs);
+    // Game timers must never keep the process alive on shutdown.
+    handle.unref?.();
+    return handle;
+  },
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export interface Timings {
+  pickMs: number;
+  countdownMs: number;
+  answerMs: number;
+  answerGraceMs: number;
+  reconnectGraceMs: number;
+}
+
+export const DEFAULT_TIMINGS: Timings = {
+  pickMs: PICK_SECONDS * 1000,
+  countdownMs: COUNTDOWN_SECONDS * 1000,
+  answerMs: ANSWER_MS,
+  answerGraceMs: ANSWER_GRACE_MS,
+  reconnectGraceMs: 30_000,
+};
+
+export interface GameRoomListener {
+  /** Called after every observable state change. */
+  onChange?(room: GameRoom): void;
+  /** Called when a round in progress is cancelled (before the matching onChange). */
+  onCancelled?(room: GameRoom, reason: CancelReason): void;
+  /** Called when a disconnected player's seat is released after the grace period. */
+  onSeatReleased?(room: GameRoom, playerId: string): void;
+}
+
+export interface GameRoomOptions {
+  clock?: Clock;
+  scheduler?: Scheduler;
+  /** Returns a float in [0, 1). Used for random letters. */
+  random?: () => number;
+  validator?: WordValidator;
+  timings?: Partial<Timings>;
+  listener?: GameRoomListener;
+}
+
+export type EngineResult = { ok: true } | { ok: false; code: ErrorCode; message: string };
+
+const OK: EngineResult = { ok: true };
+
+function fail(code: ErrorCode, message: string): EngineResult {
+  return { ok: false, code, message };
+}
+
+// ---------------------------------------------------------------------------
+// Internal state
+// ---------------------------------------------------------------------------
+
+interface PlayerState {
+  playerId: string;
+  /** Normalized name as the player typed it. */
+  baseName: string;
+  /** Name shown to everyone, de-duplicated within the room. */
+  displayName: string;
+  connected: boolean;
+  reconnectDeadline: number | null;
+  releaseTimer: TimerHandle | null;
+}
+
+interface Pick {
+  letter: Letter;
+  random: boolean;
+}
+
+interface Answer {
+  text: string;
+  valid: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// GameRoom: one room and its round state machine
+// ---------------------------------------------------------------------------
+
+/**
+ * Pure room/round state machine. It owns no sockets: callers feed it player
+ * actions and render per-player views with `viewFor`. All timing comes from
+ * the injected clock and scheduler, so tests can drive it with fake time.
+ *
+ * Phases: WAITING_PLAYERS → PICKING → COUNTDOWN → ANSWERING → REVEAL →
+ * READY_CHECK → PICKING. A disconnect or leave during PICKING, COUNTDOWN or
+ * ANSWERING cancels the round and returns to WAITING_PLAYERS; the next round
+ * starts at PICKING as soon as both seats are filled and connected again.
+ */
+export class GameRoom {
+  readonly code: string;
+  readonly createdAt: number;
+
+  private readonly clock: Clock;
+  private readonly scheduler: Scheduler;
+  private readonly random: () => number;
+  private readonly validator: WordValidator;
+  private readonly timings: Timings;
+  private readonly listener: GameRoomListener;
+
+  private players: PlayerState[] = [];
+  private phase: Phase = 'WAITING_PLAYERS';
+  private round = 0;
+  private phaseEndsAt: number | null = null;
+  private phaseTimer: TimerHandle | null = null;
+  /** Pick made by a player, i.e. the letter their opponent must answer with. */
+  private picks = new Map<string, Pick>();
+  private answers = new Map<string, Answer>();
+  private readyIds = new Set<string>();
+  private answerStartsAt: number | null = null;
+  private answerEndsAt: number | null = null;
+  /** Epoch ms since which no player is connected (null while someone is connected). */
+  private idleSince: number;
+  private disposed = false;
+
+  constructor(code: string, options: GameRoomOptions = {}) {
+    this.code = code;
+    this.clock = options.clock ?? systemClock;
+    this.scheduler = options.scheduler ?? systemScheduler;
+    this.random = options.random ?? Math.random;
+    this.validator = options.validator ?? firstLetterValidator;
+    this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
+    this.listener = options.listener ?? {};
+    this.createdAt = this.clock.now();
+    this.idleSince = this.createdAt;
+  }
+
+  // ----- Queries -----------------------------------------------------------
+
+  get currentPhase(): Phase {
+    return this.phase;
+  }
+
+  get currentRound(): number {
+    return this.round;
+  }
+
+  get playerIds(): string[] {
+    return this.players.map((p) => p.playerId);
+  }
+
+  hasPlayer(playerId: string): boolean {
+    return this.findPlayer(playerId) !== undefined;
+  }
+
+  isConnected(playerId: string): boolean {
+    return this.findPlayer(playerId)?.connected ?? false;
+  }
+
+  get connectedCount(): number {
+    return this.players.filter((p) => p.connected).length;
+  }
+
+  /** Epoch ms since which nobody is connected, or null if someone is. */
+  get emptySince(): number | null {
+    return this.connectedCount === 0 ? this.idleSince : null;
+  }
+
+  isExpired(now: number, ttlMs: number): boolean {
+    const since = this.emptySince;
+    return since !== null && now - since >= ttlMs;
+  }
+
+  // ----- Player lifecycle --------------------------------------------------
+
+  /**
+   * Seats a new player, or reclaims the seat of a known playerId (reconnection,
+   * also from a new socket after a page reload). Marks the player connected.
+   */
+  join(playerId: string, rawName: string): EngineResult {
+    if (this.disposed) return fail('ROOM_NOT_FOUND', 'Room no longer exists');
+    const name = normalizeName(rawName);
+    if (!isValidName(name)) return fail('INVALID_NAME', 'Name must be 2-20 characters');
+
+    const existing = this.findPlayer(playerId);
+    if (existing) {
+      let changed = false;
+      if (existing.baseName !== name) {
+        existing.baseName = name;
+        existing.displayName = this.dedupName(name, playerId);
+        changed = true;
+      }
+      if (!existing.connected) {
+        this.markConnected(existing);
+        changed = true;
+      }
+      if (this.maybeStartRound()) changed = true;
+      if (changed) this.emitChange();
+      return OK;
+    }
+
+    if (this.players.length >= MAX_PLAYERS) return fail('ROOM_FULL', 'Room is full');
+
+    const player: PlayerState = {
+      playerId,
+      baseName: name,
+      displayName: this.dedupName(name, playerId),
+      connected: false,
+      reconnectDeadline: null,
+      releaseTimer: null,
+    };
+    this.players.push(player);
+    this.markConnected(player);
+    this.maybeStartRound();
+    this.emitChange();
+    return OK;
+  }
+
+  /** Reclaims an existing seat without changing the name (e.g. a socket reconnecting). */
+  reconnect(playerId: string): EngineResult {
+    if (this.disposed) return fail('ROOM_NOT_FOUND', 'Room no longer exists');
+    const player = this.findPlayer(playerId);
+    if (!player) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (player.connected) return OK;
+    this.markConnected(player);
+    this.maybeStartRound();
+    this.emitChange();
+    return OK;
+  }
+
+  /** The player's last socket went away: start the reconnect grace period. */
+  disconnect(playerId: string): EngineResult {
+    const player = this.findPlayer(playerId);
+    if (!player) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (!player.connected) return OK;
+
+    player.connected = false;
+    player.reconnectDeadline = this.clock.now() + this.timings.reconnectGraceMs;
+    player.releaseTimer = this.scheduler.setTimeout(
+      () => this.releaseSeat(playerId),
+      this.timings.reconnectGraceMs,
+    );
+    if (this.connectedCount === 0) this.idleSince = this.clock.now();
+
+    if (this.isRoundActive()) this.cancelRound('PLAYER_DISCONNECTED');
+    this.emitChange();
+    return OK;
+  }
+
+  /** Explicit leave: the seat is released immediately. */
+  leave(playerId: string): EngineResult {
+    const player = this.findPlayer(playerId);
+    if (!player) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (this.isRoundActive()) this.cancelRound('PLAYER_LEFT');
+    this.removePlayer(player);
+    this.emitChange();
+    return OK;
+  }
+
+  rename(playerId: string, rawName: string): EngineResult {
+    const player = this.findPlayer(playerId);
+    if (!player) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    const name = normalizeName(rawName);
+    if (!isValidName(name)) return fail('INVALID_NAME', 'Name must be 2-20 characters');
+    if (player.baseName === name) return OK;
+    player.baseName = name;
+    player.displayName = this.dedupName(name, playerId);
+    this.emitChange();
+    return OK;
+  }
+
+  // ----- Round actions -----------------------------------------------------
+
+  /** Picks the letter the opponent must answer with. Can be changed while PICKING. */
+  pickLetter(playerId: string, letter: string): EngineResult {
+    if (!this.hasPlayer(playerId)) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (this.phase !== 'PICKING') return fail('INVALID_PHASE', 'Not picking letters now');
+    if (!isLetter(letter)) return fail('INVALID_PAYLOAD', 'Unknown letter');
+
+    const previous = this.picks.get(playerId);
+    if (previous?.letter === letter) return OK;
+    this.picks.set(playerId, { letter, random: false });
+    if (this.picks.size >= MAX_PLAYERS) {
+      this.startCountdown();
+    }
+    this.emitChange();
+    return OK;
+  }
+
+  /**
+   * Submits this round's answer. Accepted from answerStartsAt until
+   * answerEndsAt + grace (inclusive). Only the first answer counts; later
+   * submissions are ignored and still acknowledged as ok.
+   */
+  submitAnswer(playerId: string, rawText: string): EngineResult {
+    if (!this.hasPlayer(playerId)) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (this.phase !== 'ANSWERING') return fail('INVALID_PHASE', 'Not accepting answers now');
+    if (this.clock.now() > this.answerDeadline()) {
+      // The close timer is late; enforce the deadline by timestamp.
+      this.startReveal();
+      this.emitChange();
+      return fail('INVALID_PHASE', 'Answer arrived too late');
+    }
+    if (this.answers.has(playerId)) return OK;
+
+    const text = normalizeAnswer(rawText);
+    const letter = this.letterFor(playerId);
+    const valid = letter !== null && text.length > 0 && this.validator.validate(text, letter);
+    this.answers.set(playerId, { text, valid });
+
+    if (this.answers.size >= MAX_PLAYERS) this.startReveal();
+    this.emitChange();
+    return OK;
+  }
+
+  /** "Play again". The first press moves REVEAL to READY_CHECK; both start a new round. */
+  ready(playerId: string): EngineResult {
+    if (!this.hasPlayer(playerId)) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (this.phase !== 'REVEAL' && this.phase !== 'READY_CHECK') {
+      return fail('INVALID_PHASE', 'Round is not over');
+    }
+    if (this.readyIds.has(playerId)) return OK;
+    this.readyIds.add(playerId);
+    this.phase = 'READY_CHECK';
+    this.maybeStartRound();
+    this.emitChange();
+    return OK;
+  }
+
+  // ----- Views -------------------------------------------------------------
+
+  /** Builds the room state as seen by one player, without leaking secrets. */
+  viewFor(playerId: string): RoomView {
+    const opponent = this.players.find((p) => p.playerId !== playerId);
+    const phase = this.phase;
+    const letterVisible = phase !== 'WAITING_PLAYERS' && phase !== 'PICKING';
+    const revealed = phase === 'REVEAL' || phase === 'READY_CHECK';
+    const answeringVisible = phase === 'COUNTDOWN' || phase === 'ANSWERING';
+
+    const players: PlayerView[] = this.players.map((p) => ({
+      playerId: p.playerId,
+      name: p.displayName,
+      connected: p.connected,
+      reconnectDeadline: p.connected ? null : p.reconnectDeadline,
+    }));
+
+    return {
+      code: this.code,
+      you: playerId,
+      phase,
+      round: this.round,
+      players,
+      phaseEndsAt: this.phaseEndsAt,
+      picking:
+        phase === 'PICKING'
+          ? {
+              yourPick: this.picks.get(playerId)?.letter ?? null,
+              opponentPicked: opponent ? this.picks.has(opponent.playerId) : false,
+            }
+          : null,
+      yourLetter: letterVisible ? this.letterFor(playerId) : null,
+      answering:
+        answeringVisible && this.answerStartsAt !== null && this.answerEndsAt !== null
+          ? {
+              answerStartsAt: this.answerStartsAt,
+              answerEndsAt: this.answerEndsAt,
+              youAnswered: this.answers.has(playerId),
+              opponentAnswered: opponent ? this.answers.has(opponent.playerId) : false,
+            }
+          : null,
+      reveal: revealed ? this.buildReveal() : null,
+      ready: revealed ? [...this.readyIds] : [],
+    };
+  }
+
+  /** Cancels all timers. The room must not be used afterwards. */
+  dispose(): void {
+    this.disposed = true;
+    this.clearPhaseTimer();
+    for (const player of this.players) this.clearReleaseTimer(player);
+  }
+
+  // ----- Transitions -------------------------------------------------------
+
+  /** Starts PICKING when both seats are connected and the room is waiting for it. */
+  private maybeStartRound(): boolean {
+    const allConnected =
+      this.players.length === MAX_PLAYERS && this.players.every((p) => p.connected);
+    if (!allConnected) return false;
+    if (this.phase === 'WAITING_PLAYERS') {
+      this.startPicking();
+      return true;
+    }
+    if (this.phase === 'READY_CHECK' && this.players.every((p) => this.readyIds.has(p.playerId))) {
+      this.startPicking();
+      return true;
+    }
+    return false;
+  }
+
+  private startPicking(): void {
+    this.resetRoundData();
+    this.round += 1;
+    this.phase = 'PICKING';
+    this.schedulePhase(this.timings.pickMs, () => {
+      this.fillMissingPicks();
+      this.startCountdown();
+      this.emitChange();
+    });
+  }
+
+  private fillMissingPicks(): void {
+    for (const player of this.players) {
+      if (!this.picks.has(player.playerId)) {
+        this.picks.set(player.playerId, { letter: randomLetter(this.random), random: true });
+      }
+    }
+  }
+
+  private startCountdown(): void {
+    const now = this.clock.now();
+    this.phase = 'COUNTDOWN';
+    this.answerStartsAt = now + this.timings.countdownMs;
+    this.answerEndsAt = this.answerStartsAt + this.timings.answerMs;
+    this.schedulePhase(this.timings.countdownMs, () => {
+      this.startAnswering();
+      this.emitChange();
+    });
+  }
+
+  private startAnswering(): void {
+    this.phase = 'ANSWERING';
+    this.clearPhaseTimer();
+    this.phaseEndsAt = this.answerEndsAt;
+    // Fire just after the inclusive deadline so an answer arriving exactly at
+    // answerEndsAt + grace is still accepted.
+    const delay = Math.max(0, this.answerDeadline() - this.clock.now() + 1);
+    this.phaseTimer = this.scheduler.setTimeout(() => {
+      this.phaseTimer = null;
+      this.startReveal();
+      this.emitChange();
+    }, delay);
+  }
+
+  private startReveal(): void {
+    this.clearPhaseTimer();
+    this.phase = 'REVEAL';
+    this.phaseEndsAt = null;
+    for (const player of this.players) {
+      if (!this.answers.has(player.playerId)) {
+        this.answers.set(player.playerId, { text: '', valid: false });
+      }
+    }
+  }
+
+  private cancelRound(reason: CancelReason): void {
+    this.resetRoundData();
+    // The cancelled round is replayed with the same number.
+    this.round = Math.max(0, this.round - 1);
+    this.phase = 'WAITING_PLAYERS';
+    this.listener.onCancelled?.(this, reason);
+  }
+
+  private releaseSeat(playerId: string): void {
+    const player = this.findPlayer(playerId);
+    if (!player || player.connected) return;
+    player.releaseTimer = null;
+    this.removePlayer(player);
+    this.listener.onSeatReleased?.(this, playerId);
+    this.emitChange();
+  }
+
+  private removePlayer(player: PlayerState): void {
+    this.clearReleaseTimer(player);
+    const wasConnected = player.connected;
+    this.players = this.players.filter((p) => p !== player);
+    if (wasConnected && this.connectedCount === 0) this.idleSince = this.clock.now();
+    if (this.phase !== 'WAITING_PLAYERS') {
+      this.resetRoundData();
+      this.phase = 'WAITING_PLAYERS';
+    }
+  }
+
+  // ----- Helpers -----------------------------------------------------------
+
+  private isRoundActive(): boolean {
+    return this.phase === 'PICKING' || this.phase === 'COUNTDOWN' || this.phase === 'ANSWERING';
+  }
+
+  private answerDeadline(): number {
+    return (this.answerEndsAt ?? 0) + this.timings.answerGraceMs;
+  }
+
+  /** The letter `playerId` must answer with: the one their opponent picked. */
+  private letterFor(playerId: string): Letter | null {
+    const opponent = this.players.find((p) => p.playerId !== playerId);
+    if (!opponent) return null;
+    return this.picks.get(opponent.playerId)?.letter ?? null;
+  }
+
+  private buildReveal(): AnswerView[] {
+    const result: AnswerView[] = [];
+    for (const player of this.players) {
+      const opponent = this.players.find((p) => p.playerId !== player.playerId);
+      const pick = opponent ? this.picks.get(opponent.playerId) : undefined;
+      if (!opponent || !pick) continue;
+      const answer = this.answers.get(player.playerId) ?? { text: '', valid: false };
+      result.push({
+        playerId: player.playerId,
+        text: answer.text,
+        valid: answer.valid,
+        letter: pick.letter,
+        chosenBy: opponent.playerId,
+        randomLetter: pick.random,
+      });
+    }
+    return result;
+  }
+
+  private dedupName(name: string, playerId: string): string {
+    const taken = new Set(
+      this.players
+        .filter((p) => p.playerId !== playerId)
+        .map((p) => p.displayName.toLocaleLowerCase('es')),
+    );
+    if (!taken.has(name.toLocaleLowerCase('es'))) return name;
+    for (let n = 2; ; n += 1) {
+      const candidate = `${name} (${n})`;
+      if (!taken.has(candidate.toLocaleLowerCase('es'))) return candidate;
+    }
+  }
+
+  private markConnected(player: PlayerState): void {
+    player.connected = true;
+    player.reconnectDeadline = null;
+    this.clearReleaseTimer(player);
+  }
+
+  private resetRoundData(): void {
+    this.clearPhaseTimer();
+    this.phaseEndsAt = null;
+    this.picks.clear();
+    this.answers.clear();
+    this.readyIds.clear();
+    this.answerStartsAt = null;
+    this.answerEndsAt = null;
+  }
+
+  private schedulePhase(durationMs: number, onEnd: () => void): void {
+    this.clearPhaseTimer();
+    this.phaseEndsAt = this.clock.now() + durationMs;
+    this.phaseTimer = this.scheduler.setTimeout(() => {
+      this.phaseTimer = null;
+      onEnd();
+    }, durationMs);
+  }
+
+  private clearPhaseTimer(): void {
+    if (this.phaseTimer !== null) {
+      this.scheduler.clearTimeout(this.phaseTimer);
+      this.phaseTimer = null;
+    }
+  }
+
+  private clearReleaseTimer(player: PlayerState): void {
+    if (player.releaseTimer !== null) {
+      this.scheduler.clearTimeout(player.releaseTimer);
+      player.releaseTimer = null;
+    }
+  }
+
+  private findPlayer(playerId: string): PlayerState | undefined {
+    return this.players.find((p) => p.playerId === playerId);
+  }
+
+  private emitChange(): void {
+    if (!this.disposed) this.listener.onChange?.(this);
+  }
+}

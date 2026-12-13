@@ -1,0 +1,104 @@
+import type { Letter } from './alphabet';
+
+export type Phase =
+  'WAITING_PLAYERS' | 'PICKING' | 'COUNTDOWN' | 'ANSWERING' | 'REVEAL' | 'READY_CHECK';
+
+export interface PlayerView {
+  playerId: string;
+  /** Display name, de-duplicated within the room (e.g. "Alan (2)"). */
+  name: string;
+  connected: boolean;
+  /** Epoch ms when a disconnected player's seat is released. */
+  reconnectDeadline: number | null;
+}
+
+export interface AnswerView {
+  playerId: string;
+  text: string;
+  valid: boolean;
+  /** Letter this player had to answer with. */
+  letter: Letter;
+  /** Player who chose that letter. */
+  chosenBy: string;
+  /** True when the letter was assigned randomly because the opponent did not pick. */
+  randomLetter: boolean;
+}
+
+/**
+ * Room state as seen by one specific player. Secret data (the opponent's
+ * letter before the countdown, the opponent's answer before the reveal) is
+ * never included.
+ */
+export interface RoomView {
+  code: string;
+  you: string;
+  phase: Phase;
+  round: number;
+  players: PlayerView[];
+  /** Server epoch ms when the current phase ends (null when it has no deadline). */
+  phaseEndsAt: number | null;
+  /** Non-null only during PICKING. */
+  picking: {
+    /** Letter you chose for the opponent, if any. */
+    yourPick: Letter | null;
+    opponentPicked: boolean;
+  } | null;
+  /** Letter you must answer with (from COUNTDOWN onwards). */
+  yourLetter: Letter | null;
+  /** Non-null during COUNTDOWN and ANSWERING. */
+  answering: {
+    answerStartsAt: number;
+    answerEndsAt: number;
+    youAnswered: boolean;
+    opponentAnswered: boolean;
+  } | null;
+  /** Available in REVEAL and READY_CHECK. */
+  reveal: AnswerView[] | null;
+  /** Player ids who pressed "Play again". */
+  ready: string[];
+}
+
+export type ErrorCode =
+  | 'ROOM_FULL'
+  | 'ROOM_NOT_FOUND'
+  | 'INVALID_NAME'
+  | 'INVALID_PAYLOAD'
+  | 'INVALID_PHASE'
+  | 'NOT_IN_ROOM'
+  | 'RATE_LIMITED'
+  | 'TOO_MANY_ROOMS'
+  /** Handshake rejected; delivered as a `connect_error` message, not via ack. */
+  | 'INVALID_AUTH';
+
+export interface ErrorPayload {
+  code: ErrorCode;
+  message?: string;
+}
+
+export type CancelReason = 'PLAYER_DISCONNECTED' | 'PLAYER_LEFT';
+
+export type Ack<T> = (response: { ok: true; data: T } | { ok: false; error: ErrorPayload }) => void;
+
+export interface HandshakeAuth {
+  playerId: string;
+  name: string;
+}
+
+export interface ClientToServerEvents {
+  'room:create': (payload: { name: string }, ack: Ack<RoomView>) => void;
+  'room:join': (payload: { code: string; name: string }, ack: Ack<RoomView>) => void;
+  'room:leave': (payload: Record<string, never>, ack?: Ack<null>) => void;
+  'player:rename': (payload: { name: string }, ack?: Ack<null>) => void;
+  'round:pickLetter': (payload: { letter: Letter }, ack?: Ack<null>) => void;
+  'round:answer': (payload: { text: string }, ack?: Ack<null>) => void;
+  'round:ready': (payload: Record<string, never>, ack?: Ack<null>) => void;
+  /** Clock sync: server answers with its current epoch ms. */
+  'time:ping': (payload: { clientSentAt: number }, ack: (serverNow: number) => void) => void;
+}
+
+export interface ServerToClientEvents {
+  /** Full room state for this player; sent on every change. */
+  'room:state': (view: RoomView) => void;
+  'room:error': (error: ErrorPayload) => void;
+  'round:cancelled': (payload: { reason: CancelReason }) => void;
+}

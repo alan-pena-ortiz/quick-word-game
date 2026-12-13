@@ -1,0 +1,424 @@
+import { z } from 'zod';
+import type { Server, Socket } from 'socket.io';
+import {
+  ALPHABET,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  isValidName,
+  normalizeName,
+} from '@qwg/shared';
+import type {
+  ClientToServerEvents,
+  ErrorCode,
+  ErrorPayload,
+  RoomView,
+  ServerToClientEvents,
+} from '@qwg/shared';
+import { GameRoom } from '../game/engine';
+import type { Clock, EngineResult, GameRoomOptions } from '../game/engine';
+import type { RoomStore } from '../rooms/RoomStore';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface SocketData {
+  playerId: string;
+  name: string;
+  ip: string;
+  /** Room this socket is attached to, if any. */
+  roomCode: string | null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface InterServerEvents {}
+
+export type GameServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData
+>;
+export type GameSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData
+>;
+
+export interface Logger {
+  info(message: string, meta?: Record<string, unknown>): void;
+  warn(message: string, meta?: Record<string, unknown>): void;
+  error(message: string, meta?: Record<string, unknown>): void;
+}
+
+export const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+
+export interface HandlerOptions {
+  store: RoomStore;
+  clock: Clock;
+  logger: Logger;
+  /** Options passed to every new GameRoom (timings, scheduler, random...). */
+  roomOptions?: Omit<GameRoomOptions, 'listener' | 'clock'>;
+  /** Max events per socket per window. */
+  rateLimit?: { maxEvents: number; windowMs: number };
+  /** Max active rooms created from one IP address. */
+  maxRoomsPerIp?: number;
+}
+
+type AckResponse<T> = { ok: true; data: T } | { ok: false; error: ErrorPayload };
+type AnyAck = (response: AckResponse<unknown>) => void;
+
+// ---------------------------------------------------------------------------
+// Validation schemas
+// ---------------------------------------------------------------------------
+
+export const HandshakeAuthSchema = z.object({
+  playerId: z.uuid(),
+  name: z.string().max(200),
+});
+
+const NameSchema = z.string().max(200);
+const RoomCodeSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`));
+
+const CreateSchema = z.object({ name: NameSchema });
+const JoinSchema = z.object({ code: RoomCodeSchema, name: NameSchema });
+const RenameSchema = z.object({ name: NameSchema });
+const PickSchema = z.object({ letter: z.enum(ALPHABET) });
+const AnswerSchema = z.object({ text: z.string().max(200) });
+const EmptySchema = z.object({}).nullish();
+const PingSchema = z.object({ clientSentAt: z.number().finite() }).nullish();
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+export function clientIp(socket: Pick<GameSocket, 'handshake'>): string {
+  const forwarded = socket.handshake.headers['x-forwarded-for'];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const first = raw?.split(',')[0]?.trim();
+  return first || socket.handshake.address || 'unknown';
+}
+
+function errorPayload(code: ErrorCode, message?: string): ErrorPayload {
+  return message ? { code, message } : { code };
+}
+
+function channel(code: string, playerId: string): string {
+  return `${code}:${playerId}`;
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+/**
+ * Wires Socket.IO events to the game engine. Each socket belongs to one
+ * player (handshake playerId) and is attached to at most one room. A player
+ * counts as connected in a room while at least one of their sockets is attached.
+ */
+export function registerHandlers(io: GameServer, options: HandlerOptions) {
+  const { store, clock, logger } = options;
+  const rateLimit = options.rateLimit ?? { maxEvents: 20, windowMs: 1000 };
+  const maxRoomsPerIp = options.maxRoomsPerIp ?? 10;
+
+  /** channel(code, playerId) → socket ids attached to that seat. */
+  const seatSockets = new Map<string, Set<string>>();
+  /** playerId → code of the room where the player has a seat. */
+  const playerRoom = new Map<string, string>();
+  /** ip → codes of rooms created from that ip. */
+  const roomsByIp = new Map<string, Set<string>>();
+
+  // ----- Room lifecycle ----------------------------------------------------
+
+  function broadcast(room: GameRoom): void {
+    for (const playerId of room.playerIds) {
+      io.to(channel(room.code, playerId)).emit('room:state', room.viewFor(playerId));
+    }
+  }
+
+  function createRoom(): GameRoom {
+    return store.create(
+      (code) =>
+        new GameRoom(code, {
+          ...options.roomOptions,
+          clock,
+          listener: {
+            onChange: broadcast,
+            onCancelled: (room, reason) => {
+              for (const playerId of room.playerIds) {
+                io.to(channel(room.code, playerId)).emit('round:cancelled', { reason });
+              }
+            },
+            onSeatReleased: (room, playerId) => {
+              forgetSeat(room.code, playerId);
+              logger.info('seat released', { room: room.code });
+            },
+          },
+        }),
+    );
+  }
+
+  /** Drops bookkeeping for a seat and detaches any sockets still on it. */
+  function forgetSeat(code: string, playerId: string): void {
+    const key = channel(code, playerId);
+    for (const socketId of seatSockets.get(key) ?? []) {
+      const socket = io.sockets.sockets.get(socketId);
+      if (socket) {
+        void socket.leave(key);
+        if (socket.data.roomCode === code) socket.data.roomCode = null;
+      }
+    }
+    seatSockets.delete(key);
+    if (playerRoom.get(playerId) === code) playerRoom.delete(playerId);
+  }
+
+  /** Called by the periodic cleanup after rooms are deleted from the store. */
+  function onRoomsDeleted(codes: string[]): void {
+    const deleted = new Set(codes);
+    for (const [playerId, code] of playerRoom) {
+      if (deleted.has(code)) forgetSeat(code, playerId);
+    }
+    for (const [ip, rooms] of roomsByIp) {
+      for (const code of rooms) if (deleted.has(code)) rooms.delete(code);
+      if (rooms.size === 0) roomsByIp.delete(ip);
+    }
+  }
+
+  function activeRoomsForIp(ip: string): number {
+    const rooms = roomsByIp.get(ip);
+    if (!rooms) return 0;
+    for (const code of rooms) if (!store.has(code)) rooms.delete(code);
+    return rooms.size;
+  }
+
+  // ----- Socket ↔ seat bookkeeping ----------------------------------------
+
+  function attach(socket: GameSocket, room: GameRoom): void {
+    const { playerId } = socket.data;
+    if (socket.data.roomCode && socket.data.roomCode !== room.code) detach(socket);
+    const key = channel(room.code, playerId);
+    let set = seatSockets.get(key);
+    if (!set) {
+      set = new Set();
+      seatSockets.set(key, set);
+    }
+    set.add(socket.id);
+    void socket.join(key);
+    socket.data.roomCode = room.code;
+    playerRoom.set(playerId, room.code);
+  }
+
+  /** Detaches a socket from its room; the last socket of a seat marks it disconnected. */
+  function detach(socket: GameSocket): void {
+    const code = socket.data.roomCode;
+    if (!code) return;
+    const { playerId } = socket.data;
+    const key = channel(code, playerId);
+    const set = seatSockets.get(key);
+    set?.delete(socket.id);
+    void socket.leave(key);
+    socket.data.roomCode = null;
+    if (set && set.size === 0) {
+      seatSockets.delete(key);
+      store.get(code)?.disconnect(playerId);
+    }
+  }
+
+  /** Removes the player from a room entirely (explicit leave or switching rooms). */
+  function leaveRoom(playerId: string, code: string): void {
+    const room = store.get(code);
+    forgetSeat(code, playerId);
+    room?.leave(playerId);
+  }
+
+  function currentRoom(socket: GameSocket): GameRoom | undefined {
+    const code = socket.data.roomCode;
+    return code ? store.get(code) : undefined;
+  }
+
+  // ----- Middleware --------------------------------------------------------
+
+  io.use((socket, next) => {
+    const parsed = HandshakeAuthSchema.safeParse(socket.handshake.auth);
+    if (!parsed.success) {
+      next(new Error('INVALID_AUTH'));
+      return;
+    }
+    socket.data.playerId = parsed.data.playerId.toLowerCase();
+    socket.data.name = normalizeName(parsed.data.name);
+    socket.data.ip = clientIp(socket);
+    socket.data.roomCode = null;
+    next();
+  });
+
+  io.on('connection', (socket) => {
+    const { playerId } = socket.data;
+
+    // Per-socket fixed-window rate limit.
+    let windowStart = clock.now();
+    let count = 0;
+    socket.use((packet, next) => {
+      const now = clock.now();
+      if (now - windowStart >= rateLimit.windowMs) {
+        windowStart = now;
+        count = 0;
+      }
+      count += 1;
+      if (count <= rateLimit.maxEvents) {
+        next();
+        return;
+      }
+      const error = errorPayload('RATE_LIMITED', 'Too many events, slow down');
+      const ack = packet[packet.length - 1] as unknown;
+      if (typeof ack === 'function') {
+        if (packet[0] === 'time:ping') return; // its ack has a different shape
+        (ack as AnyAck)({ ok: false, error });
+      } else {
+        socket.emit('room:error', error);
+      }
+      if (count === rateLimit.maxEvents + 1) {
+        logger.warn('rate limited', { ip: socket.data.ip });
+      }
+    });
+
+    /** Registers a validated handler that always answers through ack or room:error. */
+    function on<T, R>(
+      event: keyof ClientToServerEvents,
+      schema: z.ZodType<T>,
+      handler: (payload: T) => AckResponse<R>,
+    ): void {
+      const listener = (raw: unknown, maybeAck?: unknown) => {
+        const ack = typeof maybeAck === 'function' ? (maybeAck as AnyAck) : null;
+        let response: AckResponse<R>;
+        const parsed = schema.safeParse(raw);
+        if (!parsed.success) {
+          response = {
+            ok: false,
+            error: errorPayload('INVALID_PAYLOAD', z.prettifyError(parsed.error)),
+          };
+        } else {
+          try {
+            response = handler(parsed.data);
+          } catch (err) {
+            logger.error('handler failed', { event, error: String(err) });
+            response = { ok: false, error: errorPayload('INVALID_PAYLOAD', 'Unexpected error') };
+          }
+        }
+        if (ack) ack(response);
+        else if (!response.ok) socket.emit('room:error', response.error);
+      };
+      (socket as unknown as { on(e: string, l: typeof listener): void }).on(event, listener);
+    }
+
+    function fromEngine(result: EngineResult): AckResponse<null> {
+      return result.ok
+        ? { ok: true, data: null }
+        : { ok: false, error: errorPayload(result.code, result.message) };
+    }
+
+    function joined(room: GameRoom): AckResponse<RoomView> {
+      const view = room.viewFor(playerId);
+      socket.emit('room:state', view);
+      return { ok: true, data: view };
+    }
+
+    // Reconnection: re-attach to the seat this player still holds.
+    const previousCode = playerRoom.get(playerId);
+    const previousRoom = previousCode ? store.get(previousCode) : undefined;
+    if (previousRoom?.hasPlayer(playerId)) {
+      attach(socket, previousRoom);
+      previousRoom.reconnect(playerId);
+      socket.emit('room:state', previousRoom.viewFor(playerId));
+    }
+
+    on('room:create', CreateSchema, ({ name }) => {
+      if (!isValidName(name)) {
+        return { ok: false, error: errorPayload('INVALID_NAME', 'Name must be 2-20 characters') };
+      }
+      const ip = socket.data.ip;
+      if (activeRoomsForIp(ip) >= maxRoomsPerIp) {
+        return { ok: false, error: errorPayload('TOO_MANY_ROOMS', 'Too many active rooms') };
+      }
+      const oldCode = playerRoom.get(playerId);
+      if (oldCode) leaveRoom(playerId, oldCode);
+
+      const room = createRoom();
+      let rooms = roomsByIp.get(ip);
+      if (!rooms) {
+        rooms = new Set();
+        roomsByIp.set(ip, rooms);
+      }
+      rooms.add(room.code);
+      attach(socket, room);
+      const result = room.join(playerId, name);
+      if (!result.ok) return fromEngine(result) as AckResponse<RoomView>;
+      socket.data.name = normalizeName(name);
+      logger.info('room created', { room: room.code });
+      return joined(room);
+    });
+
+    on('room:join', JoinSchema, ({ code, name }) => {
+      const room = store.get(code);
+      if (!room) return { ok: false, error: errorPayload('ROOM_NOT_FOUND', 'Room not found') };
+      const result = room.join(playerId, name);
+      if (!result.ok) return fromEngine(result) as AckResponse<RoomView>;
+      const oldCode = playerRoom.get(playerId);
+      if (oldCode && oldCode !== code) leaveRoom(playerId, oldCode);
+      attach(socket, room);
+      socket.data.name = normalizeName(name);
+      return joined(room);
+    });
+
+    on('room:leave', EmptySchema, () => {
+      const code = socket.data.roomCode ?? playerRoom.get(playerId);
+      if (!code) return { ok: false, error: errorPayload('NOT_IN_ROOM') };
+      leaveRoom(playerId, code);
+      return { ok: true, data: null };
+    });
+
+    on('player:rename', RenameSchema, ({ name }) => {
+      if (!isValidName(name)) {
+        return { ok: false, error: errorPayload('INVALID_NAME', 'Name must be 2-20 characters') };
+      }
+      socket.data.name = normalizeName(name);
+      const room = currentRoom(socket);
+      if (!room) return { ok: true, data: null };
+      return fromEngine(room.rename(playerId, name));
+    });
+
+    on('round:pickLetter', PickSchema, ({ letter }) => {
+      const room = currentRoom(socket);
+      if (!room) return { ok: false, error: errorPayload('NOT_IN_ROOM') };
+      return fromEngine(room.pickLetter(playerId, letter));
+    });
+
+    on('round:answer', AnswerSchema, ({ text }) => {
+      const room = currentRoom(socket);
+      if (!room) return { ok: false, error: errorPayload('NOT_IN_ROOM') };
+      return fromEngine(room.submitAnswer(playerId, text));
+    });
+
+    on('round:ready', EmptySchema, () => {
+      const room = currentRoom(socket);
+      if (!room) return { ok: false, error: errorPayload('NOT_IN_ROOM') };
+      return fromEngine(room.ready(playerId));
+    });
+
+    socket.on('time:ping', (payload, ack) => {
+      if (typeof ack !== 'function') return;
+      if (!PingSchema.safeParse(payload).success) return;
+      ack(clock.now());
+    });
+
+    socket.on('disconnect', () => {
+      detach(socket);
+    });
+  });
+
+  return { onRoomsDeleted };
+}
