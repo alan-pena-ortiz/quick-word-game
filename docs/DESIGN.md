@@ -1,7 +1,7 @@
 # Quick Word Game — Design Document and Implementation Plan
 
 > Version 1.0 · Status: **specification only, no code yet**.
-> Working name: *Quick Word Game* (final name and domain are pending).
+> Working name: _Quick Word Game_ (final name and domain are pending).
 
 **Language convention:** everything code-related (source, comments, identifiers, commit messages, docs, READMEs, PR text) is written in **English**. The game's user-facing UI copy is in Spanish (see decision 5 in section 2); it lives in a single i18n-ready strings file, so it is separate from code.
 
@@ -17,30 +17,30 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 
 ## 2. Decisions
 
-| Topic | Decision |
-|---|---|
-| Real time | WebSockets (Socket.IO) with our own Node server; the server is the time authority |
-| Frontend | React + Vite + TypeScript, **mobile-first** |
-| Backend | Node + TypeScript + Socket.IO, **in-memory** rooms |
-| Hosting | Frontend on **Vercel**; server on **Render**, packaged with Docker and configured via environment variables so it can migrate to **Fly.io** |
-| Repository | Monorepo: `client`, `server`, `shared` (shared types and rules) |
-| Identity | Name in `localStorage` + anonymous `playerId` (UUID). No signup, no password |
-| Username | 2–20 characters, duplicates allowed, editable via an icon |
-| Alphabet | Spanish, **27 letters** (A–Z + Ñ) |
-| Letter selection | Each player picks the opponent's letter, secretly and simultaneously. If a player does not pick, a random letter is assigned |
-| Rounds | Unlimited, no scoring |
-| Round pacing | Pick (5 s) → 3-2-1 countdown → type (3 s) → reveal |
-| Answer input | A single field per round (not a free chat) |
-| Validation | Only that the word starts with the letter (case- and accent-insensitive; Ñ ≠ N) |
-| Invalid or empty answer | Still shown, flagged ❌ / "no answer" |
-| Latency | Server accepts up to 3 s + 700 ms grace |
-| Next round | Both players press "Play again" |
-| Invitation | One unique link per room, max 2 players; full room → message + "Create my room" |
-| Disconnection | Auto-reconnect with a 30 s grace period; the round in progress is cancelled |
-| Moderation | None on answers; length limits and HTML escaping only |
-| v1 extras | Native "Share" button + copy link; installable PWA |
-| Tests | Vitest (game engine) + one two-player e2e test with Playwright |
-| Target scale | Tens to hundreds of simultaneous games on one server; state layer behind an interface so it can move to Redis |
+| Topic                   | Decision                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Real time               | WebSockets (Socket.IO) with our own Node server; the server is the time authority                                                           |
+| Frontend                | React + Vite + TypeScript, **mobile-first**                                                                                                 |
+| Backend                 | Node + TypeScript + Socket.IO, **in-memory** rooms                                                                                          |
+| Hosting                 | Frontend on **Vercel**; server on **Render**, packaged with Docker and configured via environment variables so it can migrate to **Fly.io** |
+| Repository              | Monorepo: `client`, `server`, `shared` (shared types and rules)                                                                             |
+| Identity                | Name in `localStorage` + anonymous `playerId` (UUID). No signup, no password                                                                |
+| Username                | 2–20 characters, duplicates allowed, editable via an icon                                                                                   |
+| Alphabet                | Spanish, **27 letters** (A–Z + Ñ)                                                                                                           |
+| Letter selection        | Each player picks the opponent's letter, secretly and simultaneously. If a player does not pick, a random letter is assigned                |
+| Rounds                  | Unlimited, no scoring                                                                                                                       |
+| Round pacing            | Pick (5 s) → 3-2-1 countdown → type (3 s) → reveal                                                                                          |
+| Answer input            | A single field per round (not a free chat)                                                                                                  |
+| Validation              | Only that the word starts with the letter (case- and accent-insensitive; Ñ ≠ N)                                                             |
+| Invalid or empty answer | Still shown, flagged ❌ / "no answer"                                                                                                       |
+| Latency                 | Server accepts up to 3 s + 700 ms grace                                                                                                     |
+| Next round              | Both players press "Play again"                                                                                                             |
+| Invitation              | One unique link per room, max 2 players; full room → message + "Create my room"                                                             |
+| Disconnection           | Auto-reconnect with a 30 s grace period; the round in progress is cancelled                                                                 |
+| Moderation              | None on answers; length limits and HTML escaping only                                                                                       |
+| v1 extras               | Native "Share" button + copy link; installable PWA                                                                                          |
+| Tests                   | Vitest (game engine) + one two-player e2e test with Playwright                                                                              |
+| Target scale            | Tens to hundreds of simultaneous games on one server; state layer behind an interface so it can move to Redis                               |
 
 ### Assumptions I made (confirm or correct)
 
@@ -60,11 +60,11 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 1. **Welcome (first visit only):** asks for the name. It is then stored and never asked again.
 2. **Home:** greeting with the name (✏️ icon to edit it) and a **"Create room"** button.
 3. **Waiting room:** room link, **"Share"** and **"Copy link"** buttons, and a "Waiting for your friend…" indicator.
-4. **Pick a letter:** 27-letter keyboard. Text: "Pick the letter for *Andrea*". 5 s bar. The chosen letter is highlighted while waiting for the other player.
+4. **Pick a letter:** 27-letter keyboard. Text: "Pick the letter for _Andrea_". 5 s bar. The chosen letter is highlighted while waiting for the other player.
 5. **3-2-1 countdown:** the received letter is shown large.
 6. **Type (3 s):** big letter, focused input, countdown ring.
-7. **Reveal:** two cards with each player's word, ✅/❌, and "*Alan* chose **K** for *Andrea*".
-8. **Between rounds:** **"Play again"** button with the state "Waiting for *Andrea*…".
+7. **Reveal:** two cards with each player's word, ✅/❌, and "_Alan_ chose **K** for _Andrea_".
+8. **Between rounds:** **"Play again"** button with the state "Waiting for _Andrea_…".
 9. **Special states:** connecting (Render may be waking up), room full, opponent disconnected (retrying for 30 s), room expired.
 
 ### 3.2 Wireframes (mobile)
@@ -88,7 +88,7 @@ A web game for **two players**. Each player secretly picks a letter for the othe
 ### 3.3 Visual direction (party game)
 
 - Vivid gradient background; rounded cards with soft shadows.
-- Large, rounded typography (e.g. *Fredoka* or *Baloo 2*), **self-hosted** via `@fontsource` (no CDN dependency).
+- Large, rounded typography (e.g. _Fredoka_ or _Baloo 2_), **self-hosted** via `@fontsource` (no CDN dependency).
 - Base palette: purple `#6C4DFF`, pink `#FF4D8D`, yellow `#FFC93C`, teal `#2ED3B7`, dark background `#1B1033`, light text.
 - Received letter is huge (≥ 40 % of viewport height). Entrance animations and a "punch" effect on the 3-2-1 countdown; light confetti when both answers are valid.
 - Respect `prefers-reduced-motion`.
@@ -194,28 +194,28 @@ quick-word-game/
 
 **Client → Server**
 
-| Event | Payload | When |
-|---|---|---|
-| `room:create` | `{ name }` | "Create room" button |
-| `room:join` | `{ code, name }` | Opening `/s/:code` |
-| `player:rename` | `{ name }` | Editing the name |
-| `round:pickLetter` | `{ letter }` | `PICKING` phase |
-| `round:answer` | `{ text }` | Enter or end of time |
-| `round:ready` | `{}` | "Play again" |
-| `room:leave` | `{}` | Leaving |
+| Event              | Payload          | When                 |
+| ------------------ | ---------------- | -------------------- |
+| `room:create`      | `{ name }`       | "Create room" button |
+| `room:join`        | `{ code, name }` | Opening `/s/:code`   |
+| `player:rename`    | `{ name }`       | Editing the name     |
+| `round:pickLetter` | `{ letter }`     | `PICKING` phase      |
+| `round:answer`     | `{ text }`       | Enter or end of time |
+| `round:ready`      | `{}`             | "Play again"         |
+| `room:leave`       | `{}`             | Leaving              |
 
 **Server → Client**
 
-| Event | Payload |
-|---|---|
-| `room:state` | Full state (sent on join and on reconnect) |
-| `room:error` | `{ code: 'ROOM_FULL' \| 'ROOM_NOT_FOUND' \| 'INVALID_NAME' \| ... }` |
-| `round:picking` | `{ endsAt }` |
-| `round:letterAssigned` | `{ letter }` (only to its recipient) |
-| `round:countdown` | `{ startsAt, answerStartsAt, answerEndsAt }` |
-| `round:reveal` | `{ answers: [{ playerId, text, valid }], letters: {…} }` |
-| `peer:status` | `{ connected, reconnectDeadline? }` |
-| `round:cancelled` | `{ reason }` |
+| Event                  | Payload                                                              |
+| ---------------------- | -------------------------------------------------------------------- |
+| `room:state`           | Full state (sent on join and on reconnect)                           |
+| `room:error`           | `{ code: 'ROOM_FULL' \| 'ROOM_NOT_FOUND' \| 'INVALID_NAME' \| ... }` |
+| `round:picking`        | `{ endsAt }`                                                         |
+| `round:letterAssigned` | `{ letter }` (only to its recipient)                                 |
+| `round:countdown`      | `{ startsAt, answerStartsAt, answerEndsAt }`                         |
+| `round:reveal`         | `{ answers: [{ playerId, text, valid }], letters: {…} }`             |
+| `peer:status`          | `{ connected, reconnectDeadline? }`                                  |
+| `round:cancelled`      | `{ reason }`                                                         |
 
 All times are **server timestamps** (`epoch ms`). On connect, the client computes its clock skew with a ping-pong (`clockOffset`) so the visible countdown matches on both phones.
 
@@ -236,7 +236,7 @@ Server-side input validation uses `zod`.
 
 ## 8. PWA
 
-- `vite-plugin-pwa`: manifest (name, 192/512 and *maskable* icons, `display: standalone`, `theme_color`), service worker caching only the static shell.
+- `vite-plugin-pwa`: manifest (name, 192/512 and _maskable_ icons, `display: standalone`, `theme_color`), service worker caching only the static shell.
 - The game **does not work offline**; if the network drops, the reconnection screen is shown.
 - Sharing: `navigator.share({ title, url })` when available; otherwise copy to clipboard with visual confirmation.
 
@@ -253,31 +253,31 @@ Server-side input validation uses `zod`.
 
 ## 10. Phased implementation plan
 
-| Phase | Content | Verifiable result |
-|---|---|---|
-| 0 | pnpm monorepo, TypeScript, ESLint/Prettier, CI | `pnpm test` and `pnpm build` green |
-| 1 | `shared`: alphabet, normalize/validate, event types | Unit tests for the rules |
-| 2 | `server`: game engine + `MemoryRoomStore` + tests | Engine tested with a fake clock |
-| 3 | `server`: Socket.IO, handlers, `/health`, limits | A test client plays one round |
-| 4 | `client`: welcome, home, waiting room, share | Create a room and join via link |
-| 5 | `client`: pick letter, countdown, type, reveal, play again | Full game between two browsers |
-| 6 | Reconnection, special states, full room, rename | Reloading mid-round does not break it |
-| 7 | Party-game styling, animations, accessibility | Review on a real phone |
-| 8 | PWA + `vercel.json` + Dockerfile | Installable on a phone |
-| 9 | Deployment: Vercel + Render, env vars, e2e | A real game with a friend |
-| 10 | (Optional) Fly.io migration guide | Tested `fly.toml` |
+| Phase | Content                                                    | Verifiable result                     |
+| ----- | ---------------------------------------------------------- | ------------------------------------- |
+| 0     | pnpm monorepo, TypeScript, ESLint/Prettier, CI             | `pnpm test` and `pnpm build` green    |
+| 1     | `shared`: alphabet, normalize/validate, event types        | Unit tests for the rules              |
+| 2     | `server`: game engine + `MemoryRoomStore` + tests          | Engine tested with a fake clock       |
+| 3     | `server`: Socket.IO, handlers, `/health`, limits           | A test client plays one round         |
+| 4     | `client`: welcome, home, waiting room, share               | Create a room and join via link       |
+| 5     | `client`: pick letter, countdown, type, reveal, play again | Full game between two browsers        |
+| 6     | Reconnection, special states, full room, rename            | Reloading mid-round does not break it |
+| 7     | Party-game styling, animations, accessibility              | Review on a real phone                |
+| 8     | PWA + `vercel.json` + Dockerfile                           | Installable on a phone                |
+| 9     | Deployment: Vercel + Render, env vars, e2e                 | A real game with a friend             |
+| 10    | (Optional) Fly.io migration guide                          | Tested `fly.toml`                     |
 
 ---
 
 ## 11. Environment variables
 
-| Variable | Where | Example |
-|---|---|---|
-| `PORT` | server | `3001` |
-| `CORS_ORIGIN` | server | `https://quick-word-game.vercel.app` |
-| `ROOM_TTL_MINUTES` | server | `30` |
-| `RECONNECT_GRACE_SECONDS` | server | `30` |
-| `VITE_SERVER_URL` | client | `https://qwg-server.onrender.com` |
+| Variable                  | Where  | Example                              |
+| ------------------------- | ------ | ------------------------------------ |
+| `PORT`                    | server | `3001`                               |
+| `CORS_ORIGIN`             | server | `https://quick-word-game.vercel.app` |
+| `ROOM_TTL_MINUTES`        | server | `30`                                 |
+| `RECONNECT_GRACE_SECONDS` | server | `30`                                 |
+| `VITE_SERVER_URL`         | client | `https://qwg-server.onrender.com`    |
 
 Game constants (`shared`): `PICK_SECONDS = 5`, `COUNTDOWN_SECONDS = 3`, `ANSWER_MS = 3000`, `ANSWER_GRACE_MS = 700`, `MAX_NAME = 20`, `MAX_WORD = 30`.
 
@@ -285,14 +285,14 @@ Game constants (`shared`): `PICK_SECONDS = 5`, `COUNTDOWN_SECONDS = 3`, `ANSWER_
 
 ## 12. Risks and mitigations
 
-| Risk | Mitigation |
-|---|---|
-| Free Render sleeps and the first load is slow | "Connecting…" screen, ping to `/health`, paid plan or migrate to Fly.io |
-| Server restart loses rooms | Accepted in v1; the client shows "Room expired" and offers to create another |
-| Uneven lag between phones | Server-side timing, `clockOffset`, 700 ms grace |
-| Mobile keyboard covers the input or delays focus | Focus on the preceding gesture (button/countdown) and use `visualViewport` |
-| Offensive content | Private link between acquaintances; no storage; revisit an optional filter if it grows |
-| Impersonation via `playerId` | Accepted in v1; add a signed session token if accounts or rankings arrive |
+| Risk                                             | Mitigation                                                                             |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Free Render sleeps and the first load is slow    | "Connecting…" screen, ping to `/health`, paid plan or migrate to Fly.io                |
+| Server restart loses rooms                       | Accepted in v1; the client shows "Room expired" and offers to create another           |
+| Uneven lag between phones                        | Server-side timing, `clockOffset`, 700 ms grace                                        |
+| Mobile keyboard covers the input or delays focus | Focus on the preceding gesture (button/countdown) and use `visualViewport`             |
+| Offensive content                                | Private link between acquaintances; no storage; revisit an optional filter if it grows |
+| Impersonation via `playerId`                     | Accepted in v1; add a signed session token if accounts or rankings arrive              |
 
 ---
 
