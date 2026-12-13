@@ -283,13 +283,14 @@ Server-side input validation uses `zod`.
 
 ## 11. Environment variables
 
-| Variable                  | Where  | Example                              |
-| ------------------------- | ------ | ------------------------------------ |
-| `PORT`                    | server | `3001`                               |
-| `CORS_ORIGIN`             | server | `https://quick-word-game.vercel.app` |
-| `ROOM_TTL_MINUTES`        | server | `30`                                 |
-| `RECONNECT_GRACE_SECONDS` | server | `30`                                 |
-| `VITE_SERVER_URL`         | client | `https://qwg-server.onrender.com`    |
+| Variable                      | Where  | Example                              |
+| ----------------------------- | ------ | ------------------------------------ |
+| `PORT`                        | server | `3001`                               |
+| `CORS_ORIGIN`                 | server | `https://quick-word-game.vercel.app` |
+| `ROOM_TTL_MINUTES`            | server | `30`                                 |
+| `RECONNECT_GRACE_SECONDS`     | server | `30`                                 |
+| `VITE_SERVER_URL`             | client | `https://qwg-server.onrender.com`    |
+| `MAX_FAILED_JOINS_PER_MINUTE` | server | `10`                                 |
 
 Game constants (`shared`): `PICK_SECONDS = 5`, `COUNTDOWN_SECONDS = 3`, `ANSWER_MS = 3000`, `ANSWER_GRACE_MS = 700`, `MAX_NAME = 20`, `MAX_WORD = 30`.
 
@@ -322,23 +323,23 @@ Status: **approved decisions, not implemented yet.** Where this section conflict
 
 ### 14.1 Decisions
 
-| Topic            | Decision                                                                                                                                  |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Join by code    | Room codes are **6 characters** (same alphabet). Players can join with the code or with the link. The code is shown in the room with a copy button |
-| Round limit     | The room creator picks **3, 5, 7 or 10 rounds** when creating the room. Old clients that send no limit keep v1 behaviour (unlimited, no score) |
-| Score           | Each round won is **1 point**. A time-up round counts toward the limit but gives no point                                                    |
-| Tie             | **Sudden death:** extra rounds are played until one player is ahead after a round                                                             |
-| Scoreboard      | Score is shown after every round. The winner is announced in a large banner at the end of the match                                         |
-| Match end       | After the match, both players press **"Play again"** to start a new match with the same settings                                             |
-| Disconnection   | The round in progress is cancelled (v1 rule). If the player does not return within 30 s, **the match is cancelled**: nobody wins, and the room returns to the lobby |
-| Write time      | The creator picks the write time: **3, 4, 5 or 6 seconds**, integer steps only. Default 3 s                                                  |
-| Fixed timings   | Pick (5 s) and the 3-2-1 countdown (3 s) do not change. Only the write window changes. Grace stays at 700 ms                                 |
-| Modes           | **Normal** (v1 rules, both players get different letters) and **Basta** (both players get the same letter and a shared topic)               |
-| Basta letters   | Basta uses 21 letters: the 27-letter alphabet without **K, Q, W, X, Y, Ñ**                                                                   |
-| Basta validation | Only the first letter is checked, as in Normal mode. **The topic is shown but not enforced by the server** (decided by the players' honesty; see 14.7) |
-| Basta wrong word | A wrong word ends the round and gives the point to the opponent, as in Normal mode                                                          |
-| Basta vs computer | **Not available.** The computer cannot play Basta; the server rejects `vsBot` with `mode: 'basta'`                                        |
-| Basta picking   | No pick phase: the server draws the shared letter and the topic when the round starts. Countdown and write window follow the normal flow    |
+| Topic             | Decision                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Join by code      | Room codes are **6 characters** (same alphabet). Players can join with the code or with the link. The code is shown in the room with a copy button                  |
+| Round limit       | The room creator picks **3, 5, 7 or 10 rounds** when creating the room. Old clients that send no limit keep v1 behaviour (unlimited, no score)                      |
+| Score             | Each round won is **1 point**. A time-up round counts toward the limit but gives no point                                                                           |
+| Tie               | **Sudden death:** extra rounds are played until one player is ahead after a round                                                                                   |
+| Scoreboard        | Score is shown after every round. The winner is announced in a large banner at the end of the match                                                                 |
+| Match end         | After the match, both players press **"Play again"** to start a new match with the same settings                                                                    |
+| Disconnection     | The round in progress is cancelled (v1 rule). If the player does not return within 30 s, **the match is cancelled**: nobody wins, and the room returns to the lobby |
+| Write time        | The creator picks the write time: **3, 4, 5 or 6 seconds**, integer steps only. Default 3 s                                                                         |
+| Fixed timings     | Pick (5 s) and the 3-2-1 countdown (3 s) do not change. Only the write window changes. Grace stays at 700 ms                                                        |
+| Modes             | **Normal** (v1 rules, both players get different letters) and **Basta** (both players get the same letter and a shared topic)                                       |
+| Basta letters     | Basta uses 21 letters: the 27-letter alphabet without **K, Q, W, X, Y, Ñ**                                                                                          |
+| Basta validation  | Only the first letter is checked, as in Normal mode. **The topic is shown but not enforced by the server** (decided by the players' honesty; see 14.7)              |
+| Basta wrong word  | A wrong word ends the round and gives the point to the opponent, as in Normal mode                                                                                  |
+| Basta vs computer | **Not available.** The computer cannot play Basta; the server rejects `vsBot` with `mode: 'basta'`                                                                  |
+| Basta picking     | No pick phase: the server draws the shared letter and the topic when the round starts. Countdown and write window follow the normal flow                            |
 
 ### 14.2 Match rules
 
@@ -351,7 +352,8 @@ Status: **approved decisions, not implemented yet.** Where this section conflict
   1. If the rounds played are below the limit, the match continues (READY_CHECK, then the next round).
   2. If the limit is reached and one score is higher, the match ends with that player as winner.
   3. If the limit is reached and the scores are equal, the match enters **sudden death**. Each extra round that gives a point ends the match.
-- The engine emits a new phase **MATCH_OVER** after a round that ends the match. From there, "Play again" starts a new match.
+- There is no separate end-of-match phase. The round that ends the match is shown in REVEAL/READY_CHECK with `match.finished = true` and `match.winner`. From there, "Play again" starts a new match with the same settings (scores reset, round 1).
+- The match is cancelled only when a player loses their seat (explicit leave, or the 30 s grace expires). A player who comes back in time keeps the score, and the interrupted round is replayed. The "match cancelled" notice is shown only if at least one round was finished.
 
 ### 14.3 Protocol changes (`packages/shared`)
 
@@ -366,15 +368,15 @@ Status: **approved decisions, not implemented yet.** Where this section conflict
   - `code: string` (shown in the room),
   - `mode`, `writeMs`,
   - `topic: string | null` (Basta only; `null` in Normal mode and outside the round),
-  - `match: { roundsLimit: number | null, roundsPlayed: number, scores: Record<publicId, number>, suddenDeath: boolean, winner: publicId | null, cancelled: boolean } | null`.
-- `RoomPhase` adds `MATCH_OVER`.
+  - `match: { roundsLimit: number, roundsPlayed: number, scores: Record<publicId, number>, suddenDeath: boolean, finished: boolean, winner: publicId | null } | null` (`null` for rooms without a round limit),
+  - `matchCancelled: boolean` (shown in WAITING_PLAYERS until a new match starts).
 
 ### 14.4 Server engine (`apps/server/src/game`)
 
 - `Timings.answerMs` becomes a room setting (3000–6000), not a global constant. Bot answers stay clamped to `answerMs - 100`.
 - `ROOM_CODE_LENGTH` changes from 8 to 6. Codes stay in the existing alphabet.
 - Basta round start: the server draws `letter` from the Basta alphabet and `topic` from the server-side list (see 14.8). No client input reaches the topic.
-- Match cancellation on disconnect: when a player's 30 s grace expires during a match, `match.cancelled = true`, scores are cleared, and the room returns to `WAITING_PLAYERS`.
+- Match cancellation: when a player's seat is released during a match, `matchCancelled` is set, scores are cleared, and the room returns to `WAITING_PLAYERS`.
 - New unit tests cover scoring for each outcome, ties and sudden death, match end, cancellation, Basta letter set, topic selection, and the write-time clamp.
 
 ### 14.5 Client (`apps/client`)
@@ -382,7 +384,7 @@ Status: **approved decisions, not implemented yet.** Where this section conflict
 - **Home:** an "Unirme con código" input (6 characters, invalid characters rejected) next to the create button. The create form has three controls: mode (Normal / Basta), rounds (3 / 5 / 7 / 10), and write time (3 to 6 s).
 - **Room:** shows the 6-character code with a copy button, next to the existing link.
 - **Round screens:** the timer ring uses `writeMs`. In Basta, a topic badge appears during the countdown and the answer phase.
-- **Reveal:** shows the scoreboard. **MATCH_OVER** shows the final banner with the winner and the "Play again" button.
+- **Reveal:** shows the scoreboard. When `match.finished`, it shows the final banner with the winner and a "Nueva partida" button.
 - All copy goes to `strings.ts` in Spanish.
 
 ### 14.6 Compatibility and deploy
@@ -392,7 +394,7 @@ Status: **approved decisions, not implemented yet.** Where this section conflict
 
 ### 14.7 Security
 
-- A 6-character code has about 7.3×10^8 combinations. Join attempts are rate-limited per IP (10 failed attempts per minute) and unknown codes return the same error as today.
+- A 6-character code has about 7.3×10^8 combinations. Failed join attempts (unknown codes) are limited per IP: 10 per minute by default (`MAX_FAILED_JOINS_PER_MINUTE`). Over the limit, every join from that IP fails with `RATE_LIMITED` until the minute passes.
 - `rounds`, `writeSeconds` and `mode` are validated on the server. The client is never trusted for timing.
 - **Accepted risk for Basta:** the topic is shown but not enforced, so a player can write a word outside the topic and the server accepts it. This is a deliberate product decision (see 14.1). If it becomes a problem, the next step is a per-topic word list (option A in the planning notes).
 
