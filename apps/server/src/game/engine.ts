@@ -31,6 +31,7 @@ import type {
   WordValidator,
 } from '@qwg/shared';
 import { botWord } from './botWords';
+import { TopicHistory } from './topicHistory';
 
 // ---------------------------------------------------------------------------
 // Injectable dependencies
@@ -114,6 +115,8 @@ export interface GameRoomOptions {
   timings?: Partial<Timings>;
   listener?: GameRoomListener;
   settings?: Partial<RoomSettings>;
+  /** Shared memory of recent Basta topics per player, across rooms. */
+  topicHistory?: TopicHistory;
 }
 
 export type EngineResult = { ok: true } | { ok: false; code: ErrorCode; message: string };
@@ -196,6 +199,7 @@ export class GameRoom {
   private readonly timings: Timings;
   private readonly listener: GameRoomListener;
   private readonly mode: GameMode;
+  private readonly topicHistory: TopicHistory;
   private readonly roundsLimit: number | null;
 
   private players: PlayerState[] = [];
@@ -218,8 +222,13 @@ export class GameRoom {
   private botTimers = new Set<TimerHandle>();
   /** Basta topic of the current round. */
   private topic: string | null = null;
-  /** Basta topics already drawn in this match; they do not come up again. */
+  /**
+   * Basta topics already drawn in this room, across matches. None comes up
+   * again until every topic was used.
+   */
   private usedTopics = new Set<string>();
+  /** Players who voted to skip the current Basta letter and topic. */
+  private skipVotes = new Set<string>();
   /** Match points per secret player id (only for rooms with a round limit). */
   private scores = new Map<string, number>();
   private roundsPlayed = 0;
@@ -242,6 +251,7 @@ export class GameRoom {
       ...(settings.answerMs !== undefined ? { answerMs: settings.answerMs } : {}),
     };
     this.listener = options.listener ?? {};
+    this.topicHistory = options.topicHistory ?? new TopicHistory();
     this.createdAt = this.clock.now();
     this.idleSince = this.createdAt;
   }
@@ -491,6 +501,31 @@ export class GameRoom {
     return OK;
   }
 
+  /**
+   * Basta: votes to skip the current letter and topic, during the countdown
+   * or while answering. When every player voted, a new letter and topic are
+   * drawn and the countdown starts again; the round number and score do not
+   * change.
+   */
+  skip(playerId: string): EngineResult {
+    if (!this.hasPlayer(playerId)) return fail('NOT_IN_ROOM', 'Player is not in this room');
+    if (this.mode !== 'basta') return fail('INVALID_PHASE', 'Only Basta rounds can be skipped');
+    if (this.phase !== 'COUNTDOWN' && this.phase !== 'ANSWERING') {
+      return fail('INVALID_PHASE', 'Nothing to skip now');
+    }
+    if (this.skipVotes.has(playerId)) return OK;
+    this.skipVotes.add(playerId);
+    if (this.players.every((p) => this.skipVotes.has(p.playerId))) {
+      this.clearPhaseTimer();
+      this.answers.clear();
+      this.skipVotes.clear();
+      this.dealBasta();
+      this.startCountdown();
+    }
+    this.emitChange();
+    return OK;
+  }
+
   // ----- Views -------------------------------------------------------------
 
   /** Builds the room state as seen by one player, without leaking secrets. */
@@ -539,6 +574,13 @@ export class GameRoom {
       mode: this.mode,
       writeMs: this.timings.answerMs,
       topic: letterVisible ? this.topic : null,
+      skip:
+        this.mode === 'basta' && answeringVisible
+          ? {
+              you: this.skipVotes.has(playerId),
+              opponent: opponent ? this.skipVotes.has(opponent.playerId) : false,
+            }
+          : null,
       match: this.matchView(),
       matchCancelled: this.matchCancelled,
     };
@@ -577,15 +619,7 @@ export class GameRoom {
     this.matchCancelled = false;
     if (this.mode === 'basta') {
       // Basta has no pick phase: both players get the same random letter and a topic.
-      const letter = randomLetterFrom(BASTA_ALPHABET, this.random);
-      for (const player of this.players) {
-        this.picks.set(player.playerId, { letter, random: true });
-      }
-      // Every topic comes up at most once per match (sudden death included),
-      // until all of them were used.
-      if (this.usedTopics.size >= BASTA_TOPICS.length) this.usedTopics.clear();
-      this.topic = randomTopic(this.random, this.usedTopics);
-      this.usedTopics.add(this.topic);
+      this.dealBasta();
       this.startCountdown();
       return;
     }
@@ -607,6 +641,26 @@ export class GameRoom {
         this.picks.set(player.playerId, { letter: randomLetter(this.random), random: true });
       }
     }
+  }
+
+  /**
+   * Draws the shared Basta letter and topic. A skip never deals the same
+   * letter again. Topics follow the room's deck (no repeats until all were
+   * used) and avoid the ones these players saw recently in other rooms.
+   */
+  private dealBasta(): void {
+    const previous = this.picks.values().next().value?.letter;
+    const letters = BASTA_ALPHABET.filter((l) => l !== previous);
+    const letter = randomLetterFrom(letters, this.random);
+    for (const player of this.players) {
+      this.picks.set(player.playerId, { letter, random: true });
+    }
+    if (this.usedTopics.size >= BASTA_TOPICS.length) this.usedTopics.clear();
+    const humans = this.players.filter((p) => !p.bot);
+    const avoid = new Set(humans.flatMap((p) => this.topicHistory.recent(p.playerId)));
+    this.topic = randomTopic(this.random, this.usedTopics, avoid);
+    this.usedTopics.add(this.topic);
+    for (const player of humans) this.topicHistory.record(player.playerId, this.topic);
   }
 
   private startCountdown(): void {
@@ -683,7 +737,6 @@ export class GameRoom {
 
   private resetMatch(): void {
     this.scores.clear();
-    this.usedTopics.clear();
     this.roundsPlayed = 0;
     this.matchWinner = null;
     this.round = 0;
@@ -810,6 +863,7 @@ export class GameRoom {
     this.answers.clear();
     this.outcome = null;
     this.topic = null;
+    this.skipVotes.clear();
     this.readyIds.clear();
     this.answerStartsAt = null;
     this.answerEndsAt = null;

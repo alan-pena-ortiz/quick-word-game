@@ -667,3 +667,40 @@ describe('room settings', () => {
     expect(rb.match?.roundsPlayed).toBe(1);
   });
 });
+
+describe('Basta skip over sockets', () => {
+  it('deals a new letter and topic once both players skip', async () => {
+    const a = client(randomUUID(), 'Alan', { headers: { 'X-Forwarded-For': '198.19.5.1' } });
+    const b = client(randomUUID(), 'Bea', { headers: { 'X-Forwarded-For': '198.19.5.2' } });
+    await Promise.all([connected(a.socket), connected(b.socket)]);
+    const created = await a.emit<RoomView>('room:create', {
+      name: 'Alan',
+      mode: 'basta',
+      rounds: 3,
+    });
+    if (!created.ok) throw new Error('room:create failed');
+    expect((await b.emit('room:join', { code: created.data.code, name: 'Bea' })).ok).toBe(true);
+    const first = await a.waitFor((v) => v.phase === 'COUNTDOWN');
+
+    expect(await a.emit('round:skip', {})).toEqual({ ok: true, data: null });
+    const voted = await b.waitFor((v) => v.skip?.opponent === true);
+    expect(voted.skip).toEqual({ you: false, opponent: true });
+    expect(await b.emit('round:skip', {})).toEqual({ ok: true, data: null });
+
+    const next = await a.waitFor(
+      (v) => v.phase === 'COUNTDOWN' && v.topic !== first.topic && v.skip?.you === false,
+    );
+    expect(next.round).toBe(first.round);
+    expect(next.yourLetter).not.toBe(first.yourLetter);
+  });
+
+  it('rejects skip in Normal mode', async () => {
+    const a = client(randomUUID(), 'Alan', { headers: { 'X-Forwarded-For': '198.19.6.1' } });
+    await connected(a.socket);
+    expect((await a.emit<RoomView>('room:create', { name: 'Alan', rounds: 3 })).ok).toBe(true);
+    expect(await a.emit('round:skip', {})).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PHASE' },
+    });
+  });
+});

@@ -400,9 +400,17 @@ Status: **approved decisions, not implemented yet.** Where this section conflict
 
 ### 14.8 Basta topics
 
-There are 78 topics (Spanish UI copy, `packages/shared/src/topics.ts`). The server picks one at random per round. **A topic is never repeated within a match, sudden death included.** The used topics are forgotten when a new match starts, or when every topic has been used (rooms without a round limit).
+There are 78 topics (Spanish UI copy, `packages/shared/src/topics.ts`). How a topic is drawn:
 
-1 Animales · 2 Frutas · 3 Verduras · 4 Colores · 5 Países · 6 Ciudades · 7 Comidas · 8 Bebidas · 9 Personajes de Nickelodeon · 10 Profesiones · 11 Deportes · 12 Instrumentos musicales · 13 Partes del cuerpo · 14 Ropa · 15 Muebles · 16 Electrodomésticos · 17 Herramientas · 18 Flores · 19 Árboles · 20 Insectos · 21 Aves · 22 Peces · 23 Películas · 24 Series de televisión · 25 Canciones · 26 Cantantes · 27 Personajes de caricatura · 28 Superhéroes · 29 Videojuegos · 30 Juguetes · 31 Juegos de mesa · 32 Postres · 33 Especias · 34 Dulces · 35 Tiendas de México · 36 Vehículos · 37 Partes de una casa · 38 Redes sociales · 39 Aplicaciones · 40 Marcas de autos · 41 Planetas · 42 Comida mexicana · 43 Materias escolares · 44 Elementos químicos · 45 Idiomas · 46 Tiendas americanas · 47 Festividades · 48 Meses y estaciones · 49 Números · 50 Figuras geométricas · 51 Emociones · 52 Adjetivos · 53 Verbos · 54 Animales domésticos · 55 Animales de granja · 56 Animales marinos · 57 Reptiles · 58 Películas de Disney · 59 Personajes de Cartoon Network · 60 Monumentos · 61 Marcas de celulares · 62 Bailes · 63 Géneros musicales · 64 Juegos infantiles · 65 Pasatiempos · 66 Actividades al aire libre · 67 Cosas de la playa · 68 Cosas de la cocina · 69 Cosas de la oficina · 70 Cosas de la escuela · 71 Artículos de baño · 72 Cosas del invierno · 73 Cosas del verano · 74 Partes de un auto · 75 Sonidos · 76 Nombres propios · 77 Medicamentos · 78 Cosas que tienen ruedas
+- **Room deck:** a topic drawn in a room does not come up again in that room (across matches, sudden death and skips included) until every topic has been used.
+- **Player history:** the server remembers the last 50 topics each player saw, in any room (in memory, at most 5000 players, least active forgotten first). Among the topics left in the room deck, it prefers ones neither player saw recently, so a new room does not repeat the last game.
+- The pick is uniform among the remaining candidates.
+
+1 Animales · 2 Frutas · 3 Verduras · 4 Colores · 5 Países · 6 Ciudades · 7 Comidas · 8 Bebidas · 9 Personajes de Nickelodeon · 10 Profesiones · 11 Deportes · 12 Instrumentos musicales · 13 Partes del cuerpo · 14 Ropa · 15 Muebles · 16 Electrodomésticos · 17 Herramientas · 18 Flores · 19 Marcas (general) · 20 Insectos · 21 Aves · 22 Peces · 23 Películas · 24 Series de televisión · 25 Canciones · 26 Cantantes · 27 Personajes de caricatura · 28 Superhéroes · 29 Videojuegos · 30 Juguetes · 31 Juegos de mesa · 32 Postres · 33 Especias · 34 Dulces · 35 Tiendas de México · 36 Vehículos · 37 Partes de una casa · 38 Redes sociales · 39 Aplicaciones · 40 Marcas de autos · 41 Planetas · 42 Comida mexicana · 43 Materias escolares · 44 Elementos químicos · 45 Idiomas · 46 Tiendas americanas · 47 Festividades · 48 Meses y estaciones · 49 Números · 50 Figuras geométricas · 51 Emociones · 52 Adjetivos · 53 Verbos · 54 Animales domésticos · 55 Animales de granja · 56 Animales marinos · 57 Reptiles · 58 Películas de Disney · 59 Personajes de Cartoon Network · 60 Monumentos · 61 Marcas de celulares · 62 Bailes · 63 Géneros musicales · 64 Juegos infantiles · 65 Pasatiempos · 66 Actividades al aire libre · 67 Cosas de la playa · 68 Cosas de la cocina · 69 Cosas de la oficina · 70 Cosas de la escuela · 71 Artículos de baño · 72 Cosas del invierno · 73 Cosas del verano · 74 Partes de un auto · 75 Sonidos · 76 Nombres propios · 77 Medicamentos · 78 Cosas que tienen ruedas
+
+### 14.9 Basta skip
+
+During the countdown and the answer time, each player can press **"Saltar"** (`round:skip`). When every player has voted, the server deals a new letter (never the same one) and a new topic, and the countdown starts again with the full write time. The round number and the score do not change. The view shows the votes (`skip: { you, opponent }`), so each player sees when the other wants to skip. The button keeps the answer input focused, so the mobile keyboard stays open. Skip is rejected in Normal mode.
 
 ### 14.10 Sounds
 
@@ -412,7 +420,7 @@ At the end of a round, a short synthesized sound (Web Audio, no audio files) pla
 
 The footer (credit line and version) is the last item of each page's scrolling area: it sits at the bottom of short pages and after the content of long ones, and never floats over other elements. It is hidden during a round. In Basta, the topic is shown in large type for readability; the letter shrinks a little so the topic, timer, letter and input fit above the keyboard.
 
-### 14.9 Delivery order
+### 14.12 Delivery order
 
 Each step is one PR to `main`, reviewed, and verified in production after merge. The PRs are not opened until you ask.
 

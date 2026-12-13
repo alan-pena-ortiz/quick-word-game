@@ -18,7 +18,7 @@ export const BASTA_TOPICS = [
   'Electrodomésticos',
   'Herramientas',
   'Flores',
-  'Árboles',
+  'Marcas (general)',
   'Insectos',
   'Aves',
   'Peces',
@@ -81,15 +81,19 @@ export const BASTA_TOPICS = [
 ] as const;
 
 /**
- * Picks a random Basta topic that is not in `used`. When every topic was
- * already used, any topic may come up again.
+ * Picks a random Basta topic. Topics in `used` are never picked while any
+ * other is left; among the rest, topics in `avoid` (seen recently elsewhere)
+ * are picked only when nothing else is left.
  */
 export function randomTopic(
   random: () => number = Math.random,
   used: ReadonlySet<string> = new Set(),
+  avoid: ReadonlySet<string> = new Set(),
 ): string {
   const fresh = BASTA_TOPICS.filter((topic) => !used.has(topic));
-  const pool: readonly string[] = fresh.length > 0 ? fresh : BASTA_TOPICS;
+  const candidates: readonly string[] = fresh.length > 0 ? fresh : BASTA_TOPICS;
+  const preferred = candidates.filter((topic) => !avoid.has(topic));
+  const pool = preferred.length > 0 ? preferred : candidates;
   const index = Math.floor(random() * pool.length);
   return pool[Math.min(index, pool.length - 1)] as string;
 }

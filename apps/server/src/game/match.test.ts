@@ -3,6 +3,7 @@ import { BASTA_ALPHABET, BASTA_TOPICS } from '@qwg/shared';
 import type { RoomView } from '@qwg/shared';
 import { FakeTime } from '../test-utils/fakeTime';
 import { GameRoom } from './engine';
+import { TopicHistory } from './topicHistory';
 import type { RoomSettings } from './engine';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -421,24 +422,24 @@ describe('Basta mode', () => {
     expect(new Set(seen).size).toBe(12);
   });
 
-  it('allows the topics again in a new match', () => {
+  it('does not repeat topics in the next match of the same room', () => {
     const h = setupBasta(() => 0);
-    const first = view(h, A).topic;
+    const seen: (string | null)[] = [];
     // A wins three rounds: the match ends 3-0.
     for (let round = 1; round <= 3; round += 1) {
-      if (round > 1) expect(view(h, A).topic).not.toBe(first);
+      seen.push(view(h, A).topic);
       h.time.advance(3000);
-      h.room.submitAnswer(A, 'Ardilla');
-      if (round < 3) {
-        h.room.ready(A);
-        h.room.ready(B);
-      }
+      h.room.submitAnswer(A, `${view(h, A).yourLetter}rdilla`);
+      h.room.ready(A);
+      h.room.ready(B);
     }
-    expect(view(h, A).match?.finished).toBe(true);
-    h.room.ready(A);
-    h.room.ready(B);
+    // "Play again" started a new match.
     expect(view(h, A).match?.roundsPlayed).toBe(0);
-    expect(view(h, A).topic).toBe(first);
+    for (let round = 1; round <= 3; round += 1) {
+      seen.push(view(h, A).topic);
+      nextBastaRound(h);
+    }
+    expect(new Set(seen).size).toBe(6);
   });
 
   it('starts over once every topic was used', () => {
@@ -452,5 +453,163 @@ describe('Basta mode', () => {
     }
     expect(new Set(seen).size).toBe(BASTA_TOPICS.length);
     expect(view(h, A).topic).toBe(BASTA_TOPICS[0]);
+  });
+
+  it('replaces "Árboles" with "Marcas (general)"', () => {
+    expect(BASTA_TOPICS).not.toContain('\u00C1rboles');
+    expect(BASTA_TOPICS).toContain('Marcas (general)');
+  });
+});
+
+describe('topic history across rooms', () => {
+  it('avoids the topics the same players just saw in another room', () => {
+    const history = new TopicHistory();
+    const play = () => {
+      const time = new FakeTime();
+      const room = new GameRoom('abcdef', {
+        clock: time,
+        scheduler: time,
+        random: () => 0,
+        topicHistory: history,
+        settings: { mode: 'basta', rounds: 3 },
+      });
+      room.join(A, 'Alan');
+      room.join(B, 'Andrea');
+      const seen: (string | null)[] = [];
+      for (let round = 1; round <= 5; round += 1) {
+        seen.push(room.viewFor(A).topic);
+        time.advance(3000 + 3000 + 700 + 1);
+        room.ready(A);
+        room.ready(B);
+      }
+      room.dispose();
+      return seen;
+    };
+    const first = play();
+    const second = play();
+    expect(new Set([...first, ...second]).size).toBe(10);
+  });
+
+  it('still deals a topic when every topic was seen recently', () => {
+    const history = new TopicHistory(1000);
+    for (const topic of BASTA_TOPICS) history.record(A, topic);
+    const time = new FakeTime();
+    const room = new GameRoom('abcdef', {
+      clock: time,
+      scheduler: time,
+      random: () => 0.5,
+      topicHistory: history,
+      settings: { mode: 'basta', rounds: 3 },
+    });
+    room.join(A, 'Alan');
+    room.join(B, 'Andrea');
+    expect(BASTA_TOPICS).toContain(room.viewFor(A).topic);
+  });
+
+  it('keeps a bounded memory per player and forgets the least active players', () => {
+    const history = new TopicHistory(3, 2);
+    for (const topic of ['a', 'b', 'c', 'd']) history.record(A, topic);
+    expect(history.recent(A)).toEqual(['b', 'c', 'd']);
+    history.record(A, 'b');
+    expect(history.recent(A)).toEqual(['c', 'd', 'b']);
+    history.record(B, 'x');
+    history.record(C, 'y');
+    expect(history.recent(A)).toEqual([]);
+    expect(history.recent(C)).toEqual(['y']);
+  });
+});
+
+describe('Basta skip', () => {
+  function setupBasta(random: () => number = () => 0.5): Harness {
+    const h = setup({ mode: 'basta', rounds: 3 }, random);
+    h.room.join(A, 'Alan');
+    h.room.join(B, 'Andrea');
+    return h;
+  }
+
+  it('shows the votes only during the countdown and the answer time', () => {
+    const h = setupBasta();
+    expect(view(h, A).skip).toEqual({ you: false, opponent: false });
+    h.time.advance(3000);
+    expect(view(h, A).phase).toBe('ANSWERING');
+    expect(view(h, A).skip).toEqual({ you: false, opponent: false });
+    h.time.advance(3000 + 700 + 1);
+    expect(view(h, A).skip).toBeNull();
+  });
+
+  it('waits until every player voted', () => {
+    const h = setupBasta();
+    const before = view(h, A);
+    expect(h.room.skip(A).ok).toBe(true);
+    expect(view(h, A).skip).toEqual({ you: true, opponent: false });
+    expect(view(h, B).skip).toEqual({ you: false, opponent: true });
+    expect(view(h, A).topic).toBe(before.topic);
+    expect(view(h, A).yourLetter).toBe(before.yourLetter);
+    // Voting twice changes nothing.
+    expect(h.room.skip(A).ok).toBe(true);
+    expect(view(h, A).topic).toBe(before.topic);
+  });
+
+  it('deals a new letter and topic and restarts the countdown when all voted', () => {
+    const h = setupBasta();
+    h.time.advance(3000);
+    const before = view(h, A);
+    expect(before.phase).toBe('ANSWERING');
+    h.time.advance(1000);
+    h.room.skip(A);
+    h.room.skip(B);
+    const after = view(h, A);
+    expect(after.phase).toBe('COUNTDOWN');
+    expect(after.round).toBe(before.round);
+    expect(after.topic).not.toBe(before.topic);
+    expect(after.yourLetter).not.toBe(before.yourLetter);
+    expect(after.yourLetter).toBe(view(h, B).yourLetter);
+    expect(after.skip).toEqual({ you: false, opponent: false });
+    expect(after.match?.roundsPlayed).toBe(0);
+    expect(after.match?.scores).toEqual({ [pub(h, A)]: 0, [pub(h, B)]: 0 });
+    // The new round has a full countdown and a full answer time.
+    expect(after.answering?.answerStartsAt).toBe(h.time.now() + 3000);
+    h.time.advance(3000);
+    expect(view(h, A).phase).toBe('ANSWERING');
+    h.time.advance(2999);
+    expect(h.room.submitAnswer(A, `${after.yourLetter}ojo`).ok).toBe(true);
+    expect(view(h, A).outcome?.reason).toBe('VALID_WORD');
+  });
+
+  it('cancels the old time-up timer', () => {
+    const h = setupBasta();
+    h.time.advance(3000 + 2000);
+    h.room.skip(A);
+    h.room.skip(B);
+    // The old round would have timed out here.
+    h.time.advance(1700);
+    expect(view(h, A).phase).toBe('COUNTDOWN');
+    expect(view(h, A).outcome).toBeNull();
+  });
+
+  it('never deals a skipped topic again in the room', () => {
+    const h = setupBasta(() => 0);
+    const skipped = view(h, A).topic;
+    h.room.skip(A);
+    h.room.skip(B);
+    const seen: (string | null)[] = [view(h, A).topic];
+    for (let i = 0; i < 4; i += 1) {
+      h.time.advance(3000 + 3000 + 700 + 1);
+      h.room.ready(A);
+      h.room.ready(B);
+      seen.push(view(h, A).topic);
+    }
+    expect(seen).not.toContain(skipped);
+  });
+
+  it('is rejected outside Basta rounds', () => {
+    const h = setupBasta();
+    h.time.advance(3000);
+    h.room.submitAnswer(A, 'zz');
+    expect(h.room.skip(A)).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
+    const normal = setupMatch(3);
+    expect(normal.room.skip(A)).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
+    expect(view(normal, A).skip).toBeNull();
+    expect(normal.room.skip(C)).toMatchObject({ ok: false, code: 'NOT_IN_ROOM' });
   });
 });

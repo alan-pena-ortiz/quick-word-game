@@ -119,7 +119,9 @@ test('a 3-round match keeps score and announces the winner', async ({ browser })
   await close();
 });
 
-test('Basta: both players get the same letter and topic', async ({ browser }) => {
+test('Basta: both players get the same letter and topic, and can skip them together', async ({
+  browser,
+}) => {
   const { alan, andrea, close } = await openRoom(
     browser,
     async (page) => {
@@ -132,6 +134,16 @@ test('Basta: both players get the same letter and topic', async ({ browser }) =>
   const both = [alan, andrea];
 
   // There is no picking phase: the round goes straight to the countdown.
+  // Both players skip the first letter and topic: a new pair is dealt.
+  const skipped = (await alan.getByTestId('round-topic').textContent()) ?? '';
+  await alan.getByTestId('skip-button').click();
+  await expect(andrea.getByTestId('skip-button')).toHaveAttribute('data-opponent-voted', 'true');
+  await expect(alan.getByTestId('skip-button')).toHaveAttribute('data-voted', 'true');
+  await andrea.getByTestId('skip-button').click();
+  for (const page of both) {
+    await expect(page.getByTestId('round-topic')).not.toHaveText(skipped);
+  }
+
   await expectPhase(both, 'ANSWERING');
   const topic = (await alan.getByTestId('round-topic').textContent()) ?? '';
   expect(topic.length).toBeGreaterThan(0);

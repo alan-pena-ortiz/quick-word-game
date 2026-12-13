@@ -114,6 +114,11 @@ export interface RoomView {
   ready: string[];
   /** Basta topic of the current round (from COUNTDOWN onwards); null in Normal mode. */
   topic: string | null;
+  /**
+   * Basta "skip" votes for the current letter and topic (COUNTDOWN and
+   * ANSWERING only). When every player voted, a new letter and topic are drawn.
+   */
+  skip: { you: boolean; opponent: boolean } | null;
   /** Current match; null for rooms with unlimited rounds (old clients). */
   match: MatchView | null;
   /** True when the last match was cancelled because a player left; cleared when a new match starts. */
@@ -170,6 +175,8 @@ export interface ClientToServerEvents {
   'round:pickLetter': (payload: { letter: Letter }, ack?: Ack<null>) => void;
   'round:answer': (payload: { text: string }, ack?: Ack<null>) => void;
   'round:ready': (payload: Record<string, never>, ack?: Ack<null>) => void;
+  /** Basta only: vote to skip the current letter and topic. */
+  'round:skip': (payload: Record<string, never>, ack?: Ack<null>) => void;
   /** Clock sync: server answers with its current epoch ms. */
   'time:ping': (payload: { clientSentAt: number }, ack: (serverNow: number) => void) => void;
 }

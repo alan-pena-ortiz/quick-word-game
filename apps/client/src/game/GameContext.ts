@@ -32,6 +32,8 @@ export interface GameApi {
   pickLetter: (letter: Letter) => void;
   submitAnswer: (text: string) => void;
   ready: () => void;
+  /** Basta: vote to skip the current letter and topic. */
+  skip: () => void;
   rename: (name: string) => void;
   dismissToast: (id: number) => void;
 }
