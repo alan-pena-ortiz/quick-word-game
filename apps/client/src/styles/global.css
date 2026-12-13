@@ -523,3 +523,20 @@ input {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Build label for bug reports: tiny and out of the way, but selectable to copy it. */
+.version-footer {
+  position: fixed;
+  right: max(8px, env(safe-area-inset-right));
+  bottom: max(4px, env(safe-area-inset-bottom));
+  z-index: 1;
+  font-size: 0.7rem;
+  color: var(--text-soft);
+  opacity: 0.55;
+  user-select: text;
+}
+
+/* Hidden while a round is on: nothing should distract from the 3 seconds. */
+body:has(.app-shell--round) .version-footer {
+  display: none;
+}

@@ -24,6 +24,10 @@ export const strings = {
     editIcon: '✏️',
   },
 
+  version: {
+    builtAt: (iso: string) => `Compilada el ${new Date(iso).toLocaleString('es')}`,
+  },
+
   home: {
     greeting: (name: string) => `¡Hola, ${name}!`,
     pitch: 'Crea una sala y mándale el link a alguien para jugar.',
