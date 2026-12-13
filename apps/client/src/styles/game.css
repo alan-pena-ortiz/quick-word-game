@@ -725,6 +725,19 @@
   }
 }
 
+/* Very short screens (small phone with the keyboard open): drop the "TEMA"
+   label and shrink the letter, so the topic, skip button, timer, letter and
+   input all stay visible. */
+@media (max-height: 420px) {
+  .round .topic-badge__label {
+    display: none;
+  }
+
+  .round--basta .big-letter {
+    font-size: clamp(3.2rem, calc(var(--app-height) * 0.2), 6rem);
+  }
+}
+
 /* ---------- Match score ---------- */
 
 .scoreboard {
