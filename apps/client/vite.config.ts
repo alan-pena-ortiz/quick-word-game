@@ -1,7 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 
 /** Short commit of this build: Vercel provides it; locally and in CI we ask git. */
@@ -17,15 +16,20 @@ function buildCommit(): string {
   }
 }
 
-const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
-  version: string;
-};
+const builtAt = new Date();
+
+/** Calendar version from the build date (UTC), e.g. 2026.12.13: nobody has to bump it. */
+const calendarVersion = [
+  builtAt.getUTCFullYear(),
+  String(builtAt.getUTCMonth() + 1).padStart(2, '0'),
+  String(builtAt.getUTCDate()).padStart(2, '0'),
+].join('.');
 
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_VERSION__: JSON.stringify(calendarVersion),
     __APP_COMMIT__: JSON.stringify(buildCommit()),
-    __APP_BUILT_AT__: JSON.stringify(new Date().toISOString()),
+    __APP_BUILT_AT__: JSON.stringify(builtAt.toISOString()),
   },
   plugins: [
     react(),
