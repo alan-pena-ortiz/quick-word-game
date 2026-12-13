@@ -30,6 +30,7 @@ export function makeView(overrides: Partial<RoomView> = {}): RoomView {
     topic: null,
     match: null,
     matchCancelled: false,
+    skip: null,
     ...overrides,
   };
 }
@@ -48,6 +49,7 @@ export function makeGame(overrides: Partial<GameApi> = {}): GameApi {
     pickLetter: vi.fn(),
     submitAnswer: vi.fn(),
     ready: vi.fn(),
+    skip: vi.fn(),
     rename: vi.fn(),
     dismissToast: vi.fn(),
     ...overrides,

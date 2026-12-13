@@ -201,6 +201,10 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
     socketRef.current?.emit('round:ready', {});
   }, []);
 
+  const skip = useCallback(() => {
+    socketRef.current?.emit('round:skip', {});
+  }, []);
+
   const rename = useCallback(
     (name: string) => {
       const next = setIdentityName(name);
@@ -234,6 +238,7 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
       pickLetter,
       submitAnswer,
       ready,
+      skip,
       rename,
       dismissToast,
     }),
@@ -250,6 +255,7 @@ export function GameProvider({ identity, onIdentityChange, children }: GameProvi
       pickLetter,
       submitAnswer,
       ready,
+      skip,
       rename,
       dismissToast,
     ],

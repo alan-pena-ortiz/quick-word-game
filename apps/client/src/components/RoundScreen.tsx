@@ -108,7 +108,7 @@ function CountdownRing({ fraction, seconds }: { fraction: number; seconds: numbe
 }
 
 export function RoundScreen({ view }: { view: RoomView }) {
-  const { pickLetter, submitAnswer } = useGame();
+  const { pickLetter, submitAnswer, skip } = useGame();
   const now = useServerNow();
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
@@ -195,6 +195,34 @@ export function RoundScreen({ view }: { view: RoomView }) {
       </p>
     ) : null;
 
+  // Basta: both players must agree to skip a letter and topic that make no sense.
+  const skipVotes = view.skip;
+  const skipButton =
+    skipVotes && !submitted ? (
+      <button
+        type="button"
+        className={`skip-button${skipVotes.you ? ' skip-button--voted' : ''}`}
+        data-testid="skip-button"
+        data-voted={skipVotes.you ? 'true' : 'false'}
+        data-opponent-voted={skipVotes.opponent ? 'true' : 'false'}
+        disabled={skipVotes.you}
+        title={strings.skip.hint}
+        // Keep the answer input focused, so the mobile keyboard stays open.
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          // Do not let the countdown's tap-to-focus handler see this tap.
+          event.stopPropagation();
+          skip();
+        }}
+      >
+        {skipVotes.you
+          ? strings.skip.waiting
+          : skipVotes.opponent
+            ? strings.skip.opponentWants
+            : strings.skip.button}
+      </button>
+    ) : null;
+
   return (
     <section
       className={`round round--${phase.toLowerCase()}${isBasta ? ' round--basta' : ''}`}
@@ -227,6 +255,7 @@ export function RoundScreen({ view }: { view: RoomView }) {
       {phase === 'COUNTDOWN' && (
         <div className="round__panel countdown">
           {topicBadge}
+          {skipButton}
           {/* The letter stays a mystery until the countdown ends (by the synced clock). */}
           {started ? (
             <>
@@ -259,6 +288,7 @@ export function RoundScreen({ view }: { view: RoomView }) {
       {phase === 'ANSWERING' && (
         <div className="round__panel answering">
           {topicBadge}
+          {skipButton}
           <CountdownRing
             fraction={answering ? fractionLeft(answering.answerEndsAt, view.writeMs, now) : 0}
             seconds={answering ? secondsLeft(answering.answerEndsAt, now) : 0}

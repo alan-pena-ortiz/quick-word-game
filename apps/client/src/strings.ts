@@ -134,6 +134,13 @@ export const strings = {
     tapToFocus: 'Toca aquí para tener el teclado listo',
   },
 
+  skip: {
+    button: '⏭ Saltar',
+    opponentWants: '⏭ Saltar · tu rival ya quiere',
+    waiting: 'Esperando a que tu rival también salte…',
+    hint: 'Salta letra y tema si los dos están de acuerdo',
+  },
+
   answering: {
     placeholder: 'Escribe tu palabra…',
     waitingPlaceholder: 'Tu palabra va aquí…',

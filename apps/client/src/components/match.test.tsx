@@ -236,6 +236,80 @@ describe('round screens with settings', () => {
   });
 });
 
+describe('Basta skip button', () => {
+  function bastaAnswering(skip: RoomView['skip'], overrides: Partial<RoomView> = {}): RoomView {
+    const now = Date.now();
+    return makeView({
+      phase: 'ANSWERING',
+      mode: 'basta',
+      topic: 'Ríos',
+      yourLetter: 'A',
+      skip,
+      answering: {
+        answerStartsAt: now,
+        answerEndsAt: now + 3000,
+        youAnswered: false,
+        opponentAnswered: false,
+      },
+      ...overrides,
+    });
+  }
+
+  it('sends a skip vote', () => {
+    const view = bastaAnswering({ you: false, opponent: false });
+    const game = makeGame({ view });
+    renderWithGame(<PhaseScreen view={view} onLeave={vi.fn()} />, game);
+    const button = screen.getByTestId('skip-button');
+    expect(button.textContent).toBe(strings.skip.button);
+    fireEvent.click(button);
+    expect(game.skip).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when the opponent already wants to skip', () => {
+    renderPhase(bastaAnswering({ you: false, opponent: true }));
+    expect(screen.getByTestId('skip-button').textContent).toBe(strings.skip.opponentWants);
+  });
+
+  it('waits for the opponent after voting', () => {
+    renderPhase(bastaAnswering({ you: true, opponent: false }));
+    const button = screen.getByTestId('skip-button') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe(strings.skip.waiting);
+  });
+
+  it('also shows during the countdown', () => {
+    const now = Date.now();
+    renderPhase(
+      bastaAnswering(
+        { you: false, opponent: false },
+        { phase: 'COUNTDOWN', phaseEndsAt: now + 2000 },
+      ),
+    );
+    expect(screen.getByTestId('skip-button')).toBeTruthy();
+  });
+
+  it('is not shown in Normal mode or after sending a word', () => {
+    const { unmount } = renderPhase(bastaAnswering(null, { mode: 'normal', topic: null }));
+    expect(screen.queryByTestId('skip-button')).toBeNull();
+    unmount();
+    const now = Date.now();
+    renderPhase(
+      bastaAnswering(
+        { you: false, opponent: false },
+        {
+          answering: {
+            answerStartsAt: now,
+            answerEndsAt: now + 3000,
+            youAnswered: true,
+            opponentAnswered: false,
+          },
+        },
+      ),
+    );
+    expect(screen.queryByTestId('skip-button')).toBeNull();
+  });
+});
+
 describe('reveal with a match', () => {
   it('shows the scoreboard and the round progress', () => {
     renderPhase(revealView());

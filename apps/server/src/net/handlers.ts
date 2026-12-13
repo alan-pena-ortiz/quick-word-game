@@ -19,6 +19,7 @@ import type {
   ServerToClientEvents,
 } from '@qwg/shared';
 import { GameRoom } from '../game/engine';
+import { TopicHistory } from '../game/topicHistory';
 import type { Clock, EngineResult, GameRoomOptions, RoomSettings } from '../game/engine';
 import type { RoomStore } from '../rooms/RoomStore';
 
@@ -158,6 +159,8 @@ function channel(code: string, playerId: string): string {
  */
 export function registerHandlers(io: GameServer, options: HandlerOptions) {
   const { store, clock, logger } = options;
+  // Recent Basta topics per player, shared by every room of this server.
+  const topicHistory = options.roomOptions?.topicHistory ?? new TopicHistory();
   const rateLimit = options.rateLimit ?? { maxEvents: 20, windowMs: 1000 };
   const maxRoomsPerIp = options.maxRoomsPerIp ?? 10;
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? 20;
@@ -189,6 +192,7 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       (code) =>
         new GameRoom(code, {
           ...options.roomOptions,
+          topicHistory,
           settings: { ...options.roomOptions?.settings, ...settings },
           clock,
           listener: {
@@ -518,6 +522,12 @@ export function registerHandlers(io: GameServer, options: HandlerOptions) {
       const room = currentRoom(socket);
       if (!room) return { ok: false, error: errorPayload('NOT_IN_ROOM') };
       return fromEngine(room.ready(playerId));
+    });
+
+    on('round:skip', EmptySchema, () => {
+      const room = currentRoom(socket);
+      if (!room) return { ok: false, error: errorPayload('NOT_IN_ROOM') };
+      return fromEngine(room.skip(playerId));
     });
 
     socket.on('time:ping', (payload, ack) => {

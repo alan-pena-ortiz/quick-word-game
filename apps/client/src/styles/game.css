@@ -673,6 +673,26 @@
   line-height: 1.1;
 }
 
+/* Basta: vote to skip a letter and topic that make no sense. Small, so it
+   does not compete with the topic and the letter. */
+.skip-button {
+  align-self: center;
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skip-button--voted {
+  border-style: dashed;
+  opacity: 0.75;
+  cursor: default;
+}
+
 /* In Basta the topic shares the screen with the letter: the letter gives up
    some height so both fit, also above an open keyboard. */
 .round--basta .big-letter {
@@ -696,6 +716,12 @@
   .round--basta .ring {
     width: 60px;
     height: 60px;
+  }
+
+  .round .skip-button {
+    min-height: 30px;
+    padding: 3px 12px;
+    font-size: 0.85rem;
   }
 }
 
