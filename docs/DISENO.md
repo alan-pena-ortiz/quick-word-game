@@ -1,275 +1,277 @@
-# Quick Word Game — Documento de diseño y plan de implementación
+# Quick Word Game — Design Document and Implementation Plan
 
-> Versión 1.0 del diseño · Estado: **solo especificación, sin código todavía**.
-> Nombre de trabajo: *Quick Word Game* (el nombre final y el dominio están pendientes).
+> Version 1.0 · Status: **specification only, no code yet**.
+> Working name: *Quick Word Game* (final name and domain are pending).
 
----
-
-## 1. Resumen
-
-Juego web para **dos personas**. Cada jugador elige en secreto una letra para el otro. Al mismo tiempo, cada uno recibe su letra y tiene **3 segundos** para escribir una palabra que empiece con ella. Al terminar el tiempo se muestran las dos respuestas. El objetivo es la risa: ver qué se les ocurre con muy poco tiempo.
-
-**Fuera de alcance en v1:** validar que la palabra exista, puntuación, cuentas, ranking, chat libre, espectadores, base de datos.
+**Language convention:** everything code-related (source, comments, identifiers, commit messages, docs, READMEs, PR text) is written in **English**. The game's user-facing UI copy is in Spanish (see decision 5 in section 2); it lives in a single i18n-ready strings file, so it is separate from code.
 
 ---
 
-## 2. Decisiones tomadas
+## 1. Summary
 
-| Tema | Decisión |
+A web game for **two players**. Each player secretly picks a letter for the other. At the same time, each receives their letter and has **3 seconds** to type a word starting with it. When time is up, both answers are revealed. The goal is laughter: seeing what people come up with under extreme time pressure.
+
+**Out of scope for v1:** checking that the word really exists, scoring, accounts, leaderboards, free-form chat, spectators, database.
+
+---
+
+## 2. Decisions
+
+| Topic | Decision |
 |---|---|
-| Tiempo real | WebSockets (Socket.IO) con servidor Node propio; el servidor es la autoridad del tiempo |
+| Real time | WebSockets (Socket.IO) with our own Node server; the server is the time authority |
 | Frontend | React + Vite + TypeScript, **mobile-first** |
-| Backend | Node + TypeScript + Socket.IO, salas **en memoria** |
-| Hosting | Frontend en **Vercel**; servidor en **Render**, empaquetado en Docker y configurable por variables de entorno para migrar a **Fly.io** |
-| Repositorio | Monorepo: `client`, `server`, `shared` (tipos y reglas comunes) |
-| Identidad | Nombre en `localStorage` + `playerId` anónimo (UUID). Sin registro ni contraseña |
-| Nombre | 2–20 caracteres, repetidos permitidos, editable desde un icono |
-| Alfabeto | Español de **27 letras** (A–Z + Ñ) |
-| Elección de letra | Cada jugador elige la letra del rival, en secreto y a la vez. Si no elige, se asigna al azar |
-| Rondas | Ilimitadas, sin puntuación |
-| Ritmo de ronda | Elegir (5 s) → cuenta 3-2-1 → escribir (3 s) → revelar |
-| Entrada de respuesta | Un campo único por ronda (no es un chat libre) |
-| Validación | Solo que empiece con la letra (sin distinguir mayúsculas ni acentos; Ñ ≠ N) |
-| Respuesta inválida o vacía | Se muestra igual, marcada ❌ / «Sin respuesta» |
-| Latencia | El servidor acepta hasta 3 s + 700 ms de gracia |
-| Siguiente ronda | Ambos pulsan «Otra ronda» |
-| Invitación | Link único por sala, 2 jugadores máximo; sala llena → mensaje + «Crear mi sala» |
-| Desconexión | Reconexión automática con 30 s de gracia; la ronda en curso se anula |
-| Moderación | Ninguna en respuestas; límites de longitud y escape de HTML |
-| Extras v1 | Botón «Compartir» nativo + copiar link; PWA instalable |
-| Pruebas | Vitest (motor de juego) + una prueba e2e de dos jugadores con Playwright |
-| Escala objetivo | Decenas o cientos de partidas simultáneas en un servidor; capa de estado detrás de una interfaz para migrar a Redis |
+| Backend | Node + TypeScript + Socket.IO, **in-memory** rooms |
+| Hosting | Frontend on **Vercel**; server on **Render**, packaged with Docker and configured via environment variables so it can migrate to **Fly.io** |
+| Repository | Monorepo: `client`, `server`, `shared` (shared types and rules) |
+| Identity | Name in `localStorage` + anonymous `playerId` (UUID). No signup, no password |
+| Username | 2–20 characters, duplicates allowed, editable via an icon |
+| Alphabet | Spanish, **27 letters** (A–Z + Ñ) |
+| Letter selection | Each player picks the opponent's letter, secretly and simultaneously. If a player does not pick, a random letter is assigned |
+| Rounds | Unlimited, no scoring |
+| Round pacing | Pick (5 s) → 3-2-1 countdown → type (3 s) → reveal |
+| Answer input | A single field per round (not a free chat) |
+| Validation | Only that the word starts with the letter (case- and accent-insensitive; Ñ ≠ N) |
+| Invalid or empty answer | Still shown, flagged ❌ / "no answer" |
+| Latency | Server accepts up to 3 s + 700 ms grace |
+| Next round | Both players press "Play again" |
+| Invitation | One unique link per room, max 2 players; full room → message + "Create my room" |
+| Disconnection | Auto-reconnect with a 30 s grace period; the round in progress is cancelled |
+| Moderation | None on answers; length limits and HTML escaping only |
+| v1 extras | Native "Share" button + copy link; installable PWA |
+| Tests | Vitest (game engine) + one two-player e2e test with Playwright |
+| Target scale | Tens to hundreds of simultaneous games on one server; state layer behind an interface so it can move to Redis |
 
-### Supuestos que tomé (confírmame o corrígeme)
+### Assumptions I made (confirm or correct)
 
-1. Al llegar la cuenta a 0 el cliente **envía automáticamente** lo que haya en el campo, aunque no se pulse Enter.
-2. Una «palabra» es cualquier texto de 1 a 30 caracteres cuyo primer carácter coincida con la letra (se permite una sola letra o varias palabras).
-3. Cada jugador ve, al revelar, qué letra le eligió el otro y qué letra eligió él.
-4. Una sala vacía se elimina a los 30 minutos.
-5. Textos de la interfaz solo en español.
-6. Los sonidos y la vibración quedan fuera de v1 (no los elegiste).
+1. When the countdown reaches 0, the client **auto-submits** whatever is in the input, even without pressing Enter.
+2. A "word" is any text of 1–30 characters whose first character matches the letter (a single letter or several words are allowed).
+3. On reveal, each player sees which letter the other chose for them and which letter they chose.
+4. An empty room is deleted after 30 minutes.
+5. UI copy is Spanish only.
+6. Sounds and vibration are out of v1 (not selected).
 
 ---
 
-## 3. Experiencia de usuario
+## 3. User experience
 
-### 3.1 Pantallas
+### 3.1 Screens
 
-1. **Bienvenida (solo la primera vez):** pide el nombre. Después se guarda y no se vuelve a pedir.
-2. **Inicio:** saludo con el nombre (con icono ✏️ para editarlo) y botón **«Crear sala»**.
-3. **Sala de espera:** link de la sala, botones **«Compartir»** y **«Copiar link»**, e indicador «Esperando a tu amigo…».
-4. **Elegir letra:** teclado de 27 letras. Texto: «Elige la letra para *Andrea*». Barra de 5 s. Al elegir queda marcada y se espera al otro.
-5. **Cuenta 3-2-1:** se muestra la letra recibida en grande.
-6. **Escribir (3 s):** letra grande, campo enfocado, anillo de cuenta regresiva.
-7. **Revelación:** dos tarjetas con la palabra de cada uno, ✅/❌, y «*Alan* eligió **K** para *Andrea*».
-8. **Entre rondas:** botón **«Otra ronda»** con el estado «Esperando a *Andrea*…».
-9. **Estados especiales:** conectando (Render puede estar despertando), sala llena, rival desconectado (reintentando 30 s), sala expirada.
+1. **Welcome (first visit only):** asks for the name. It is then stored and never asked again.
+2. **Home:** greeting with the name (✏️ icon to edit it) and a **"Create room"** button.
+3. **Waiting room:** room link, **"Share"** and **"Copy link"** buttons, and a "Waiting for your friend…" indicator.
+4. **Pick a letter:** 27-letter keyboard. Text: "Pick the letter for *Andrea*". 5 s bar. The chosen letter is highlighted while waiting for the other player.
+5. **3-2-1 countdown:** the received letter is shown large.
+6. **Type (3 s):** big letter, focused input, countdown ring.
+7. **Reveal:** two cards with each player's word, ✅/❌, and "*Alan* chose **K** for *Andrea*".
+8. **Between rounds:** **"Play again"** button with the state "Waiting for *Andrea*…".
+9. **Special states:** connecting (Render may be waking up), room full, opponent disconnected (retrying for 30 s), room expired.
 
-### 3.2 Wireframes (móvil)
+### 3.2 Wireframes (mobile)
 
 ```
- ELEGIR LETRA                 ESCRIBIR                    REVELACIÓN
+ PICK A LETTER                TYPE                        REVEAL
 ┌──────────────────┐   ┌──────────────────┐   ┌──────────────────┐
-│ Elige la letra   │   │        ⏱ 2       │   │   Ronda 3        │
-│ para Andrea  ▓▓▓░│   │                  │   │ ┌──────────────┐ │
+│ Pick the letter  │   │        ⏱ 2       │   │   Round 3        │
+│ for Andrea   ▓▓▓░│   │                  │   │ ┌──────────────┐ │
 │                  │   │        K         │   │ │ Alan     ✅  │ │
 │ A B C D E F G    │   │                  │   │ │ "Koala"      │ │
 │ H I J K L M N    │   │ ┌──────────────┐ │   │ └──────────────┘ │
 │ Ñ O P Q R S T    │   │ │ kil|         │ │   │ ┌──────────────┐ │
 │ U V W X Y Z      │   │ └──────────────┘ │   │ │ Andrea   ❌  │ │
 │                  │   │                  │   │ │ "Mesa"       │ │
-│ ✔ Elegiste K     │   │                  │   │ └──────────────┘ │
-└──────────────────┘   └──────────────────┘   │ [ Otra ronda ]   │
+│ ✔ You picked K   │   │                  │   │ └──────────────┘ │
+└──────────────────┘   └──────────────────┘   │ [ Play again ]   │
                                               └──────────────────┘
 ```
 
-### 3.3 Dirección visual (party game)
+### 3.3 Visual direction (party game)
 
-- Fondo con degradado vivo; tarjetas redondeadas con sombra suave.
-- Tipografía grande y redondeada (por ejemplo *Fredoka* o *Baloo 2*), **autoalojada** con `@fontsource` (sin depender de CDN).
-- Paleta base: morado `#6C4DFF`, rosa `#FF4D8D`, amarillo `#FFC93C`, turquesa `#2ED3B7`, fondo oscuro `#1B1033`, texto claro.
-- Letra recibida enorme (≥ 40 % de la altura). Animaciones de entrada y de «golpe» en la cuenta 3-2-1; confeti ligero cuando ambos aciertan.
-- Respeta `prefers-reduced-motion`.
-- Objetivos táctiles ≥ 44 px; contraste AA; el campo de respuesta nunca queda tapado por el teclado del móvil (`visualViewport`).
+- Vivid gradient background; rounded cards with soft shadows.
+- Large, rounded typography (e.g. *Fredoka* or *Baloo 2*), **self-hosted** via `@fontsource` (no CDN dependency).
+- Base palette: purple `#6C4DFF`, pink `#FF4D8D`, yellow `#FFC93C`, teal `#2ED3B7`, dark background `#1B1033`, light text.
+- Received letter is huge (≥ 40 % of viewport height). Entrance animations and a "punch" effect on the 3-2-1 countdown; light confetti when both answers are valid.
+- Respect `prefers-reduced-motion`.
+- Touch targets ≥ 44 px; AA contrast; the answer input must never be covered by the mobile keyboard (`visualViewport`).
 
 ---
 
-## 4. Reglas de juego
+## 4. Game rules
 
-### 4.1 Normalización y validación
+### 4.1 Normalization and validation
 
-Función pura en `shared`, usada por servidor (autoridad) y cliente (solo vista previa):
-
-```
-normalizar(texto) = texto.trim()
-primeraLetra(texto):
-  c = primer carácter en minúscula
-  si c es 'ñ' → 'Ñ'
-  si no → c sin diacríticos (á→a, ü→u, é→e…) en mayúscula
-esValida(texto, letra) = texto.length entre 1 y 30 y primeraLetra(texto) == letra
-```
-
-Importante: la `Ñ` debe tratarse **antes** de quitar diacríticos, porque `NFD` la descompone en `N` + tilde y rompería la regla.
-
-### 4.2 Estados de una ronda
+A pure function in `shared`, used by the server (authority) and the client (preview only):
 
 ```
-WAITING_PLAYERS ──(2 conectados)──▶ PICKING ──(ambos eligieron o 5 s)──▶ COUNTDOWN (3 s)
-        ▲                                                                    │
-        │                                                                    ▼
-   READY_CHECK ◀──────────────────── REVEAL ◀──(ambos enviaron o 3 s + 0,7 s)── ANSWERING
+normalize(text) = text.trim()
+firstLetter(text):
+  c = first character, lowercased
+  if c is 'ñ' → 'Ñ'
+  else → c with diacritics stripped (á→a, ü→u, é→e…), uppercased
+isValid(text, letter) = length between 1 and 30 and firstLetter(text) == letter
+```
+
+Important: `Ñ` must be handled **before** stripping diacritics, because `NFD` decomposes it into `N` + tilde and would break the rule.
+
+### 4.2 Round state machine
+
+```
+WAITING_PLAYERS ──(2 connected)──▶ PICKING ──(both picked or 5 s)──▶ COUNTDOWN (3 s)
+        ▲                                                                  │
+        │                                                                  ▼
+   READY_CHECK ◀─────────────────── REVEAL ◀──(both sent or 3 s + 0.7 s)── ANSWERING
         │
-        └──(ambos pulsan «Otra ronda»)──▶ PICKING
+        └──(both press "Play again")──▶ PICKING
 ```
 
-Reglas:
+Rules:
 
-- Si alguien no elige en 5 s: letra aleatoria para el rival (puede repetirse la de la ronda anterior).
-- `ANSWERING` dura exactamente 3 000 ms desde `answerStartsAt`; el servidor cierra a los 3 700 ms como máximo.
-- Cada jugador puede enviar **una sola** respuesta por ronda; la primera cuenta.
-- Las respuestas **no se envían al rival** hasta `REVEAL`.
-- Si alguien se desconecta durante `PICKING`, `COUNTDOWN` o `ANSWERING`, la ronda se anula y se vuelve a `PICKING` al reconectar. En `REVEAL` o `READY_CHECK` no pasa nada.
+- If a player does not pick within 5 s: a random letter is assigned for the opponent (it may repeat the previous round's letter).
+- `ANSWERING` lasts exactly 3,000 ms from `answerStartsAt`; the server closes it at 3,700 ms at the latest.
+- Each player can submit **one** answer per round; the first one counts.
+- Answers are **not sent to the opponent** until `REVEAL`.
+- If someone disconnects during `PICKING`, `COUNTDOWN` or `ANSWERING`, the round is cancelled and returns to `PICKING` on reconnect. In `REVEAL` or `READY_CHECK` nothing happens.
 
 ---
 
-## 5. Arquitectura
+## 5. Architecture
 
 ```
- Móvil / PC ── HTTPS ──▶ Vercel (React + Vite, estático, PWA)
+ Phone / PC ── HTTPS ──▶ Vercel (React + Vite, static, PWA)
      │
-     └────── WSS ──────▶ Render (Node + Socket.IO)  ── salas en memoria
-                              └─ GET /health  (despertar y monitoreo)
+     └────── WSS ──────▶ Render (Node + Socket.IO)  ── in-memory rooms
+                              └─ GET /health  (wake-up and monitoring)
 ```
 
-### 5.1 Estructura del monorepo (pnpm workspaces)
+### 5.1 Monorepo layout (pnpm workspaces)
 
 ```
 quick-word-game/
 ├─ apps/
 │  ├─ client/            # React + Vite + vite-plugin-pwa
 │  │  ├─ src/{pages,components,hooks,lib,styles}
-│  │  └─ vercel.json     # rewrite SPA: /s/:code → index.html
+│  │  └─ vercel.json     # SPA rewrite: /s/:code → index.html
 │  └─ server/
 │     ├─ src/
 │     │  ├─ index.ts           # HTTP + Socket.IO + /health
-│     │  ├─ config.ts          # lee variables de entorno
-│     │  ├─ rooms/RoomStore.ts # interfaz
+│     │  ├─ config.ts          # reads environment variables
+│     │  ├─ rooms/RoomStore.ts # interface
 │     │  ├─ rooms/MemoryRoomStore.ts
-│     │  ├─ game/engine.ts     # máquina de estados (pura, reloj inyectable)
-│     │  └─ net/handlers.ts    # eventos ↔ motor
-│     └─ Dockerfile            # portátil: Render y Fly.io
+│     │  ├─ game/engine.ts     # state machine (pure, injectable clock)
+│     │  └─ net/handlers.ts    # events ↔ engine
+│     └─ Dockerfile            # portable: Render and Fly.io
 ├─ packages/
-│  └─ shared/            # tipos de eventos, alfabeto, normalizar/validar, constantes
+│  └─ shared/            # event types, alphabet, normalize/validate, constants
 ├─ docs/DISENO.md
 ├─ .github/workflows/ci.yml
 ├─ pnpm-workspace.yaml
 └─ README.md
 ```
 
-### 5.2 Portabilidad Render ↔ Fly.io
+### 5.2 Render ↔ Fly.io portability
 
-- Todo se configura por variables de entorno: `PORT`, `CORS_ORIGIN` (URL de Vercel), `NODE_ENV`. En el cliente: `VITE_SERVER_URL`.
-- Un `Dockerfile` único sin dependencias de la plataforma. Render lo usa con «Docker» o con `pnpm start`; Fly.io con `fly launch` y un `fly.toml` mínimo (`internal_port = PORT`, health check `/health`, **una sola máquina** mientras las salas estén en memoria).
-- Migrar = desplegar en Fly, cambiar `VITE_SERVER_URL` en Vercel y redeployar. Sin cambios de código.
-- El plan gratuito de Render duerme tras inactividad: la página de inicio hace `fetch(/health)` al cargar y muestra «Conectando…» si tarda.
+- Everything is configured through environment variables: `PORT`, `CORS_ORIGIN` (the Vercel URL), `NODE_ENV`. On the client: `VITE_SERVER_URL`.
+- A single `Dockerfile` with no platform dependencies. Render can use it ("Docker") or `pnpm start`; Fly.io uses `fly launch` and a minimal `fly.toml` (`internal_port = PORT`, health check `/health`, **a single machine** while rooms are in memory).
+- Migrating = deploy to Fly, change `VITE_SERVER_URL` in Vercel and redeploy. No code changes.
+- Render's free plan sleeps after inactivity: the home page calls `fetch(/health)` on load and shows "Connecting…" if it takes long.
 
-### 5.3 Estado y escalado
+### 5.3 State and scaling
 
-- `RoomStore` es una interfaz (`get`, `create`, `delete`, `listExpired`). v1 usa `MemoryRoomStore`.
-- Para crecer: una implementación con Redis y el *adapter* de Socket.IO, con sticky sessions. No se necesita en v1.
-- Los temporizadores viven en el servidor (`setTimeout`) y el motor recibe un **reloj inyectable** para poder probarlo sin esperar.
-- Limpieza: tarea periódica que elimina salas vacías con más de 30 min.
+- `RoomStore` is an interface (`get`, `create`, `delete`, `listExpired`). v1 uses `MemoryRoomStore`.
+- To grow: a Redis implementation plus the Socket.IO adapter, with sticky sessions. Not needed in v1.
+- Timers live on the server (`setTimeout`) and the engine takes an **injectable clock** so it can be tested without waiting.
+- Cleanup: a periodic task deletes empty rooms older than 30 min.
 
-### 5.4 Identidad y sesión
+### 5.4 Identity and session
 
-- Primera visita: se genera `playerId` (UUID) y se guarda junto al nombre en `localStorage` (`qwg.player`).
-- Al conectar, el cliente envía `{ playerId, name }`. El servidor asocia el socket al jugador; si ya estaba en una sala, lo reincorpora (reconexión).
-- No es autenticación: quien conozca un `playerId` podría suplantar. Aceptable en v1 (sin datos ni dinero en juego).
+- First visit: a `playerId` (UUID) is generated and stored with the name in `localStorage` (`qwg.player`).
+- On connect, the client sends `{ playerId, name }`. The server binds the socket to the player; if they were already in a room, they are re-attached (reconnection).
+- This is not authentication: anyone who knows a `playerId` could impersonate it. Acceptable in v1 (no data or money at stake).
 
 ---
 
-## 6. Protocolo de eventos (Socket.IO, tipado en `shared`)
+## 6. Event protocol (Socket.IO, typed in `shared`)
 
-**Cliente → Servidor**
+**Client → Server**
 
-| Evento | Payload | Cuándo |
+| Event | Payload | When |
 |---|---|---|
-| `room:create` | `{ name }` | Botón «Crear sala» |
-| `room:join` | `{ code, name }` | Abrir `/s/:code` |
-| `player:rename` | `{ name }` | Editar nombre |
-| `round:pickLetter` | `{ letter }` | Fase `PICKING` |
-| `round:answer` | `{ text }` | Enter o fin del tiempo |
-| `round:ready` | `{}` | «Otra ronda» |
-| `room:leave` | `{}` | Salir |
+| `room:create` | `{ name }` | "Create room" button |
+| `room:join` | `{ code, name }` | Opening `/s/:code` |
+| `player:rename` | `{ name }` | Editing the name |
+| `round:pickLetter` | `{ letter }` | `PICKING` phase |
+| `round:answer` | `{ text }` | Enter or end of time |
+| `round:ready` | `{}` | "Play again" |
+| `room:leave` | `{}` | Leaving |
 
-**Servidor → Cliente**
+**Server → Client**
 
-| Evento | Payload |
+| Event | Payload |
 |---|---|
-| `room:state` | Estado completo (se envía al unirse y al reconectar) |
+| `room:state` | Full state (sent on join and on reconnect) |
 | `room:error` | `{ code: 'ROOM_FULL' \| 'ROOM_NOT_FOUND' \| 'INVALID_NAME' \| ... }` |
 | `round:picking` | `{ endsAt }` |
-| `round:letterAssigned` | `{ letter }` (solo a su destinatario) |
+| `round:letterAssigned` | `{ letter }` (only to its recipient) |
 | `round:countdown` | `{ startsAt, answerStartsAt, answerEndsAt }` |
 | `round:reveal` | `{ answers: [{ playerId, text, valid }], letters: {…} }` |
 | `peer:status` | `{ connected, reconnectDeadline? }` |
 | `round:cancelled` | `{ reason }` |
 
-Todos los tiempos son **marcas del servidor** (`epoch ms`). Al conectar, el cliente calcula su desfase de reloj con un ping-pong (`clockOffset`) para que la cuenta regresiva visible coincida en ambos teléfonos.
+All times are **server timestamps** (`epoch ms`). On connect, the client computes its clock skew with a ping-pong (`clockOffset`) so the visible countdown matches on both phones.
 
-Validación de entrada con `zod` en el servidor.
+Server-side input validation uses `zod`.
 
 ---
 
-## 7. Seguridad y abuso
+## 7. Security and abuse
 
-- Límites: nombre ≤ 20, respuesta ≤ 30, código de sala fijo (8 caracteres aleatorios, `nanoid` con alfabeto sin ambiguos).
-- React escapa el texto por defecto; **prohibido** `dangerouslySetInnerHTML`. El servidor recorta espacios y elimina caracteres de control.
-- *Rate limit* por socket (p. ej. 20 eventos/s) y máximo de salas por IP (p. ej. 10 activas).
-- CORS y verificación de `Origin` restringidos a la URL de Vercel.
-- El servidor **nunca** confía en el cliente para letras, tiempos o validez.
-- Aviso breve en el pie: las palabras no se guardan; solo viven en memoria durante la partida.
+- Limits: name ≤ 20, answer ≤ 30, fixed-length room code (8 random characters, `nanoid` with an unambiguous alphabet).
+- React escapes text by default; `dangerouslySetInnerHTML` is **forbidden**. The server trims whitespace and removes control characters.
+- Per-socket rate limit (e.g. 20 events/s) and a max number of active rooms per IP (e.g. 10).
+- CORS and `Origin` checks restricted to the Vercel URL.
+- The server **never** trusts the client for letters, timing or validity.
+- Short footer notice: words are not stored; they only live in memory during the game.
 
 ---
 
 ## 8. PWA
 
-- `vite-plugin-pwa`: manifest (nombre, íconos 192/512 y *maskable*, `display: standalone`, `theme_color`), service worker que cachea solo el *shell* estático.
-- El juego **no funciona sin conexión**; si se pierde la red se muestra la pantalla de reconexión.
-- Compartir: `navigator.share({ title, url })` si existe; si no, copiar al portapapeles con confirmación visual.
+- `vite-plugin-pwa`: manifest (name, 192/512 and *maskable* icons, `display: standalone`, `theme_color`), service worker caching only the static shell.
+- The game **does not work offline**; if the network drops, the reconnection screen is shown.
+- Sharing: `navigator.share({ title, url })` when available; otherwise copy to clipboard with visual confirmation.
 
 ---
 
-## 9. Pruebas y calidad
+## 9. Testing and quality
 
-- **Vitest** (unitarias, `shared` y `engine`): normalización de letras (Ñ, acentos, mayúsculas), cada transición de estado, letra aleatoria por falta de elección, ventana de gracia de 700 ms, respuestas duplicadas, anulación por desconexión. El reloj se inyecta para que corran en milisegundos.
-- **Playwright e2e (1 prueba):** dos contextos de navegador; A crea sala, B entra por el link, ambos eligen, escriben y se verifica la revelación con ✅ y ❌.
-- **CI (GitHub Actions):** `lint`, `typecheck`, `test`, `build` en cada push.
-- ESLint + Prettier + `tsc --noEmit` en todos los paquetes.
+- **Vitest** (unit, `shared` and `engine`): letter normalization (Ñ, accents, case), every state transition, random letter on missing pick, 700 ms grace window, duplicate answers, cancellation on disconnect. The clock is injected so tests run in milliseconds.
+- **Playwright e2e (1 test):** two browser contexts; A creates a room, B joins via the link, both pick, type, and the reveal is verified with ✅ and ❌.
+- **CI (GitHub Actions):** `lint`, `typecheck`, `test`, `build` on every push.
+- ESLint + Prettier + `tsc --noEmit` in every package.
 
 ---
 
-## 10. Plan de implementación por fases
+## 10. Phased implementation plan
 
-| Fase | Contenido | Resultado verificable |
+| Phase | Content | Verifiable result |
 |---|---|---|
-| 0 | Monorepo pnpm, TypeScript, ESLint/Prettier, CI | `pnpm test` y `pnpm build` verdes |
-| 1 | `shared`: alfabeto, normalizar/validar, tipos de eventos | Pruebas unitarias de reglas |
-| 2 | `server`: motor de juego + `MemoryRoomStore` + pruebas | Motor probado con reloj falso |
-| 3 | `server`: Socket.IO, handlers, `/health`, límites | Cliente de prueba juega una ronda |
-| 4 | `client`: bienvenida, inicio, sala de espera, compartir | Crear sala y entrar por link |
-| 5 | `client`: elegir letra, cuenta, escribir, revelar, otra ronda | Partida completa entre dos navegadores |
-| 6 | Reconexión, estados especiales, sala llena, renombrar | Recargar a mitad de ronda no rompe |
-| 7 | Estilo party game, animaciones, accesibilidad | Revisión en móvil real |
-| 8 | PWA + `vercel.json` + Dockerfile | Instalable en el teléfono |
-| 9 | Despliegue: Vercel + Render, variables de entorno, e2e | Partida real con un amigo |
-| 10 | (Opcional) Guía de migración a Fly.io | `fly.toml` probado |
+| 0 | pnpm monorepo, TypeScript, ESLint/Prettier, CI | `pnpm test` and `pnpm build` green |
+| 1 | `shared`: alphabet, normalize/validate, event types | Unit tests for the rules |
+| 2 | `server`: game engine + `MemoryRoomStore` + tests | Engine tested with a fake clock |
+| 3 | `server`: Socket.IO, handlers, `/health`, limits | A test client plays one round |
+| 4 | `client`: welcome, home, waiting room, share | Create a room and join via link |
+| 5 | `client`: pick letter, countdown, type, reveal, play again | Full game between two browsers |
+| 6 | Reconnection, special states, full room, rename | Reloading mid-round does not break it |
+| 7 | Party-game styling, animations, accessibility | Review on a real phone |
+| 8 | PWA + `vercel.json` + Dockerfile | Installable on a phone |
+| 9 | Deployment: Vercel + Render, env vars, e2e | A real game with a friend |
+| 10 | (Optional) Fly.io migration guide | Tested `fly.toml` |
 
 ---
 
-## 11. Variables de entorno
+## 11. Environment variables
 
-| Variable | Dónde | Ejemplo |
+| Variable | Where | Example |
 |---|---|---|
 | `PORT` | server | `3001` |
 | `CORS_ORIGIN` | server | `https://quick-word-game.vercel.app` |
@@ -277,25 +279,25 @@ Validación de entrada con `zod` en el servidor.
 | `RECONNECT_GRACE_SECONDS` | server | `30` |
 | `VITE_SERVER_URL` | client | `https://qwg-server.onrender.com` |
 
-Constantes del juego (`shared`): `PICK_SECONDS = 5`, `COUNTDOWN_SECONDS = 3`, `ANSWER_MS = 3000`, `ANSWER_GRACE_MS = 700`, `MAX_NAME = 20`, `MAX_WORD = 30`.
+Game constants (`shared`): `PICK_SECONDS = 5`, `COUNTDOWN_SECONDS = 3`, `ANSWER_MS = 3000`, `ANSWER_GRACE_MS = 700`, `MAX_NAME = 20`, `MAX_WORD = 30`.
 
 ---
 
-## 12. Riesgos y mitigaciones
+## 12. Risks and mitigations
 
-| Riesgo | Mitigación |
+| Risk | Mitigation |
 |---|---|
-| Render gratuito duerme y la primera carga tarda | Pantalla «Conectando…», ping a `/health`, plan de pago o migrar a Fly.io |
-| Reinicio del servidor pierde las salas | Aceptado en v1; el cliente muestra «Sala expirada» y ofrece crear otra |
-| Lag desigual entre teléfonos | Tiempos del servidor, `clockOffset`, gracia de 700 ms |
-| Teclado móvil tapa el campo o retrasa el enfoque | Enfocar en el gesto previo (botón/countdown) y usar `visualViewport` |
-| Contenido ofensivo | Link privado entre conocidos; sin almacenamiento; revisar filtro opcional si crece |
-| Suplantación por `playerId` | Aceptado en v1; token de sesión firmado si se agregan cuentas o ranking |
+| Free Render sleeps and the first load is slow | "Connecting…" screen, ping to `/health`, paid plan or migrate to Fly.io |
+| Server restart loses rooms | Accepted in v1; the client shows "Room expired" and offers to create another |
+| Uneven lag between phones | Server-side timing, `clockOffset`, 700 ms grace |
+| Mobile keyboard covers the input or delays focus | Focus on the preceding gesture (button/countdown) and use `visualViewport` |
+| Offensive content | Private link between acquaintances; no storage; revisit an optional filter if it grows |
+| Impersonation via `playerId` | Accepted in v1; add a signed session token if accounts or rankings arrive |
 
 ---
 
-## 13. Evolución prevista
+## 13. Planned evolution
 
-- **Validación de palabras reales:** crear la interfaz `WordValidator` (`validar(texto, letra) → resultado`) en el motor desde v1; hoy solo comprueba la letra. Luego se enchufa un diccionario sin tocar el resto.
-- Puntuación y marcador, partidas con N rondas, tiempos configurables, reacciones con emojis, sonidos y vibración, historial de mejores respuestas (requiere base de datos), analítica ligera, dominio propio y branding.
-- Escalado horizontal con Redis cuando una sola máquina no baste.
+- **Real-word validation:** introduce a `WordValidator` interface (`validate(text, letter) → result`) in the engine from v1; today it only checks the letter. A dictionary can be plugged in later without touching the rest.
+- Scoring and scoreboard, N-round games, configurable timers, emoji reactions, sounds and vibration, history of best answers (needs a database), light analytics, custom domain and branding.
+- Horizontal scaling with Redis when a single machine is no longer enough.
